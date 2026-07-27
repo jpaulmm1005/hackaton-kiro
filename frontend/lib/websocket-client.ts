@@ -60,6 +60,8 @@ export interface ControlPayload {
     | 'change_domain'
     | 'mute'
     | 'unmute'
+    // Target language and CEFR level for the language-learning domain
+    | 'set_language'
     // Privacy consent (Requirements 13.7, 13.8, 13.9)
     | 'set_visual_consent'
     | 'set_history_consent';

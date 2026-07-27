@@ -94,7 +94,12 @@ class TestAudioOutputProcessor:
         assert call_args[0][0] == 'POST'
         assert 'text-to-speech' in call_args[0][1]
         assert call_args[1]['json']['text'] == "Hello world"
-        assert call_args[1]['json']['model_id'] == "eleven_turbo_v2"
+        # Tied to the constant rather than a literal: the model has to stay
+        # multilingual, and pinning the name here just breaks on every bump
+        assert call_args[1]['json']['model_id'] == AudioOutputProcessor.MODEL_ID
+        # The language is pinned explicitly so mixed-language tutor replies are
+        # not misread by the model's own detection (Requirements 2.7, 2.8)
+        assert call_args[1]['json']['language_code'] == "en"
     
     @pytest.mark.asyncio
     async def test_api_error_raises_tts_error(self, processor):

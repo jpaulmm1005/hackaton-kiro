@@ -435,6 +435,50 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                     }
                 })
         
+        elif action == "set_language":
+            # Target language and CEFR level for the language-learning domain.
+            # Both feed the tutor prompt and the voice the answer is spoken in
+            # (Requirements 2.7, 2.8, 8.5, 8.6, 8.7).
+            from models import LanguageCode, ProficiencyLevel
+
+            session = await session_manager.get_or_create(session_id)
+
+            language_str = params.get("language")
+            level_str = params.get("proficiency_level")
+
+            try:
+                if language_str:
+                    session.target_language = LanguageCode(language_str)
+                if level_str:
+                    session.proficiency_level = ProficiencyLevel(level_str)
+            except ValueError:
+                await websocket.send_json({
+                    "type": MessageType.ERROR,
+                    "payload": {
+                        "module": "control_handler",
+                        "error_type": "invalid_language",
+                        "message": (
+                            f"Unsupported language or level: "
+                            f"{language_str or ''} {level_str or ''}".strip()
+                        ),
+                    }
+                })
+                return
+
+            await session_manager.save(session)
+
+            await websocket.send_json({
+                "type": MessageType.INFO,
+                "payload": {
+                    "message": f"Practising in {session.target_language.value}"
+                               if session.target_language else "Language cleared",
+                    "target_language": session.target_language.value
+                                       if session.target_language else None,
+                    "proficiency_level": session.proficiency_level.value
+                                         if session.proficiency_level else None,
+                }
+            })
+
         elif action in ["mute", "unmute"]:
             # These are client-side actions, just acknowledge
             await websocket.send_json({

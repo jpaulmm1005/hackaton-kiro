@@ -32,7 +32,14 @@ class AudioOutputProcessor:
     # ElevenLabs API configuration
     BASE_URL = "https://api.elevenlabs.io/v1"
     DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"  # Rachel voice (clear, professional)
-    MODEL_ID = "eleven_turbo_v2"  # Lowest latency model
+
+    # `eleven_turbo_v2` is English-only. The tutor has to speak Spanish, French
+    # and Mandarin as well (Requirements 2.7, 2.8, 8.7), and the v2.5 turbo
+    # model covers them at the same latency class.
+    MODEL_ID = "eleven_turbo_v2_5"
+
+    # Languages the tutor is specified to speak, as ISO-639-1 codes
+    SUPPORTED_LANGUAGES = ("en", "es", "fr", "zh")
     
     # Notification tone (simple beep - 440Hz for 200ms)
     # Base64 encoded WAV file for notification
@@ -107,12 +114,18 @@ class AudioOutputProcessor:
             }
         }
         
-        # Add language-specific optimizations if needed
-        if language != "en":
-            # ElevenLabs handles multilingual automatically
-            # Just log for monitoring
-            logger.info(f"Generating speech in language: {language}")
-        
+        # Pin the output language instead of letting the model infer it from
+        # the text. Tutor replies mix languages constantly ("in Spanish we say
+        # ..."), and inference picks the wrong one on short or mixed answers.
+        if language in self.SUPPORTED_LANGUAGES:
+            payload["language_code"] = language
+            if language != "en":
+                logger.info(f"Generating speech in language: {language}")
+        elif language:
+            logger.warning(
+                f"Unsupported TTS language '{language}', letting the model infer it"
+            )
+
         logger.info(f"Starting TTS stream for {len(text)} characters with voice {voice_id}")
 
         # Stay within the per-service request budget (Requirements 15.5, 15.6)

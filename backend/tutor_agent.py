@@ -15,6 +15,14 @@ from rate_limiter import rate_limiter
 
 logger = logging.getLogger(__name__)
 
+# Written out for the prompt: an LLM tutors better against "Spanish" than "es"
+LANGUAGE_NAMES = {
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "zh": "Mandarin Chinese",
+}
+
 
 # Domain-specific system prompts
 MATHEMATICS_PROMPT = """You are a mathematics tutor. When solving problems:
@@ -206,15 +214,26 @@ class TutorAgentCore:
             self.domain_prompts[TeachingDomain.GENERAL]
         )
         
-        # Format language learning prompt with session details
+        # Format language learning prompt with session details. The enums are
+        # resolved to plain names on purpose: interpolating the member itself
+        # renders as "LanguageCode.SPANISH" on some Python versions and "es" on
+        # others, and neither reads well inside a prompt.
         if session.teaching_domain == TeachingDomain.LANGUAGE_LEARNING:
-            target_language = session.target_language or "the target language"
-            proficiency_level = session.proficiency_level or "intermediate"
+            target_language = (
+                LANGUAGE_NAMES.get(session.target_language.value, session.target_language.value)
+                if session.target_language
+                else "the target language"
+            )
+            proficiency_level = (
+                session.proficiency_level.value
+                if session.proficiency_level
+                else "intermediate"
+            )
             return prompt_template.format(
                 target_language=target_language,
                 proficiency_level=proficiency_level
             )
-        
+
         return prompt_template
 
 

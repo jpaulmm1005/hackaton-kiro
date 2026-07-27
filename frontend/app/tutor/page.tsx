@@ -32,6 +32,21 @@ import {
 
 type TeachingDomain = 'mathematics' | 'language_learning' | 'design' | 'general';
 
+/** Languages the tutor can converse in and speak (Requirements 2.8, 8.7) */
+type TargetLanguage = 'en' | 'es' | 'fr' | 'zh';
+
+/** CEFR levels the tutor adapts its complexity to (Requirement 8.5) */
+type ProficiencyLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
+const LANGUAGE_LABELS: Record<TargetLanguage, string> = {
+  en: 'English',
+  es: 'Español',
+  fr: 'Français',
+  zh: '中文',
+};
+
+const PROFICIENCY_LEVELS: ProficiencyLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
 /**
  * Whether the user has been asked about sharing their screen.
  * Requirements: 13.7 (notice before the first capture), 13.8 (declining
@@ -77,6 +92,8 @@ export default function TutorPage() {
   const [playbackState, setPlaybackState] = useState<PlaybackState>(PlaybackState.IDLE);
   const [audioMode, setAudioMode] = useState<AudioInputMode>(AudioInputMode.PUSH_TO_TALK);
   const [domain, setDomain] = useState<TeachingDomain>('general');
+  const [targetLanguage, setTargetLanguage] = useState<TargetLanguage>('es');
+  const [proficiency, setProficiency] = useState<ProficiencyLevel>('B1');
   const [isMuted, setIsMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [infoMessage, setInfoMessage] = useState<string>('');
@@ -360,15 +377,47 @@ export default function TutorPage() {
     setShowResetConfirm(false);
   }, []);
 
+  // Push the target language and CEFR level to the backend. Both steer the
+  // tutor prompt and the voice the answer is spoken in (Req 2.7, 8.5, 8.6).
+  const sendLanguage = useCallback(
+    (language: TargetLanguage, level: ProficiencyLevel) => {
+      if (wsClientRef.current?.isConnected()) {
+        wsClientRef.current.sendControl('set_language', {
+          language,
+          proficiency_level: level,
+        });
+      }
+    },
+    []
+  );
+
+  const handleLanguageChange = useCallback((language: TargetLanguage) => {
+    setTargetLanguage(language);
+    sendLanguage(language, proficiency);
+    setInfoMessage(`Practising in ${LANGUAGE_LABELS[language]}`);
+    setTimeout(() => setInfoMessage(''), 3000);
+  }, [proficiency, sendLanguage]);
+
+  const handleProficiencyChange = useCallback((level: ProficiencyLevel) => {
+    setProficiency(level);
+    sendLanguage(targetLanguage, level);
+  }, [targetLanguage, sendLanguage]);
+
   // Handle domain change
   const handleDomainChange = useCallback((newDomain: TeachingDomain) => {
     setDomain(newDomain);
-    
+
     // Send domain change to backend
     if (wsClientRef.current?.isConnected()) {
       wsClientRef.current.sendControl('change_domain', { domain: newDomain });
     }
-    
+
+    // The language domain is useless until the backend knows which language to
+    // practise, so send the current selection as soon as it is picked
+    if (newDomain === 'language_learning') {
+      sendLanguage(targetLanguage, proficiency);
+    }
+
     // Display domain-specific transition message
     const domainMessages: Record<TeachingDomain, string> = {
       mathematics: 'Switched to Mathematics domain. Ready to help with equations, calculus, geometry, and statistics.',
@@ -379,7 +428,7 @@ export default function TutorPage() {
     
     setInfoMessage(domainMessages[newDomain]);
     setTimeout(() => setInfoMessage(''), 5000);
-  }, []);
+  }, [targetLanguage, proficiency, sendLanguage]);
 
   // Determine visual indicator state
   const getIndicatorState = (): 'inactive' | 'active' | 'processing' | 'speaking' => {
@@ -458,6 +507,51 @@ export default function TutorPage() {
             })}
           </div>
         </div>
+
+        {/* Language options, only meaningful for the language domain */}
+        {domain === 'language_learning' && (
+          <div className="mb-8 bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
+              Practice Language
+            </h2>
+
+            <div className="flex flex-wrap gap-3 mb-6">
+              {(Object.keys(LANGUAGE_LABELS) as TargetLanguage[]).map((code) => (
+                <button
+                  key={code}
+                  onClick={() => handleLanguageChange(code)}
+                  aria-pressed={targetLanguage === code}
+                  className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+                    targetLanguage === code
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+                  }`}
+                >
+                  {LANGUAGE_LABELS[code]}
+                </button>
+              ))}
+            </div>
+
+            <label
+              htmlFor="proficiency"
+              className="block text-sm font-medium mb-2 text-gray-700 dark:text-gray-300"
+            >
+              Your level (CEFR)
+            </label>
+            <select
+              id="proficiency"
+              value={proficiency}
+              onChange={(e) => handleProficiencyChange(e.target.value as ProficiencyLevel)}
+              className="px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+            >
+              {PROFICIENCY_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Visual indicator */}
         <div className="mb-8 bg-white dark:bg-gray-800 rounded-lg shadow p-6">
