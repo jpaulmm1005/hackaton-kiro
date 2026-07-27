@@ -1,0 +1,42 @@
+# FastAPI and WebSocket dependencies
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+websockets==14.1
+python-multipart==0.0.20
+
+# Redis for session management
+redis==5.2.1
+hiredis==3.1.0
+
+# OpenAI API for Whisper STT and GPT-4
+openai==1.59.7
+
+# Image processing
+Pillow==11.1.0
+
+# Audio processing (using stdlib wave module for basic operations)
+
+# Anthropic API for Claude
+anthropic==0.42.0
+
+# HTTP client for API calls
+httpx==0.28.1
+
+# Environment variables
+python-dotenv==1.0.1
+
+# Data validation
+pydantic==2.10.5
+pydantic-settings==2.7.1
+
+# Async utilities
+asyncio==3.4.3
+
+# Monitoring (optional)
+prometheus-client==0.21.1
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+fakeredis==2.37.0  # in-memory Redis so tests need no server
+httpx==0.28.1  # Already listed above for API calls

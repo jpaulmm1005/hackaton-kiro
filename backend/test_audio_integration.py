@@ -1,0 +1,97 @@
+"""
+Integration test for AudioOutputProcessor with WebSocket
+Tests end-to-end TTS flow through the WebSocket handler
+"""
+
+import pytest
+import asyncio
+from unittest.mock import patch, AsyncMock, MagicMock
+from fastapi.testclient import TestClient
+from main import app
+
+
+class TestAudioIntegration:
+    """Integration tests for audio TTS through WebSocket"""
+    
+    @pytest.mark.asyncio
+    async def test_transcription_triggers_tts_response(self):
+        """
+        Test that transcription message triggers TTS generation
+        Requirement: 2.1, 2.3
+        """
+        with TestClient(app) as client:
+            # Mock the audio processor in the handle_transcription_message scope
+            with patch('audio_output_processor.get_audio_output_processor') as mock_get_processor:
+                # Create mock processor
+                mock_processor = AsyncMock()
+                
+                # Mock TTS stream - return audio chunks
+                async def mock_stream(*args, **kwargs):
+                    yield b'audio_chunk_1'
+                    yield b'audio_chunk_2'
+                
+                mock_processor.generate_speech_with_retry = mock_stream
+                mock_get_processor.return_value = mock_processor
+                
+                # Connect WebSocket
+                with client.websocket_connect("/ws/test-session-123") as websocket:
+                    # Send transcription message
+                    websocket.send_json({
+                        "type": "transcription",
+                        "payload": "Hello, this is a test"
+                    })
+                    
+                    # Receive info message (processing started)
+                    response = websocket.receive_json()
+                    assert response["type"] == "info"
+                    assert "Generating audio response" in response["payload"]["message"]
+                    
+                    # Receive audio chunks
+                    chunk1 = websocket.receive_bytes()
+                    assert chunk1 == b'audio_chunk_1'
+                    
+                    chunk2 = websocket.receive_bytes()
+                    assert chunk2 == b'audio_chunk_2'
+    
+    @pytest.mark.asyncio
+    async def test_tts_error_sends_text_fallback(self):
+        """
+        Test that TTS errors result in text fallback message
+        Requirement: 2.9
+        """
+        with TestClient(app) as client:
+            with patch('audio_output_processor.get_audio_output_processor') as mock_get_processor:
+                # Create mock processor that raises error
+                mock_processor = AsyncMock()
+                
+                async def mock_stream_error(*args, **kwargs):
+                    from audio_output_processor import TTSError
+                    raise TTSError("API unavailable")
+                    yield  # Never reached
+                
+                mock_processor.generate_speech_with_retry = mock_stream_error
+                mock_get_processor.return_value = mock_processor
+                
+                # Connect WebSocket
+                with client.websocket_connect("/ws/test-session-456") as websocket:
+                    # Send transcription message
+                    websocket.send_json({
+                        "type": "transcription",
+                        "payload": "Test message"
+                    })
+                    
+                    # Receive info message
+                    response = websocket.receive_json()
+                    assert response["type"] == "info"
+                    
+                    # Receive error message with text fallback
+                    error_response = websocket.receive_json()
+                    assert error_response["type"] == "error"
+                    assert error_response["payload"]["module"] == "audio_output_processor"
+                    assert error_response["payload"]["error_type"] == "tts_failure"
+                    assert "text_fallback" in error_response["payload"]
+                    assert "Test message" in error_response["payload"]["text_fallback"]
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

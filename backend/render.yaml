@@ -1,0 +1,49 @@
+# Render blueprint for the Multimodal AI Tutor backend
+# Deploy with: render blueprint launch (or connect the repo in the dashboard)
+#
+# Requirements: 14.2, 14.3 (deployment + health monitoring), 5.7, 5.8 (Redis)
+
+services:
+  - type: web
+    name: ai-tutor-backend
+    runtime: python
+    plan: starter
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # A single worker keeps WebSocket sessions on one process; scale with
+    # instances rather than workers so sessions are not split mid-conversation.
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+      # Secrets are set in the Render dashboard, never committed
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: ai-tutor-redis
+          property: connectionString
+      - key: SESSION_TTL_MINUTES
+        value: "30"
+      - key: DAILY_COST_LIMIT
+        value: "5.0"
+      - key: COST_WARNING_THRESHOLD
+        value: "4.5"
+      - key: ALLOWED_ORIGINS
+        value: "https://ai-tutor.vercel.app"
+
+  # Task 17.3: 256MB instance with LRU eviction
+  - type: redis
+    name: ai-tutor-redis
+    plan: starter
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []  # only reachable from inside the Render private network
