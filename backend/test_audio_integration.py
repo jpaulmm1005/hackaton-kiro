@@ -1,6 +1,9 @@
 """
 Integration test for AudioOutputProcessor with WebSocket
 Tests end-to-end TTS flow through the WebSocket handler
+
+A client-supplied transcription takes the same path as a spoken turn minus the
+Whisper call, so the tutor agent is mocked here alongside the TTS layer.
 """
 
 import pytest
@@ -10,11 +13,24 @@ from fastapi.testclient import TestClient
 from main import app
 
 
+@pytest.fixture
+def mock_agent():
+    """
+    Answer without calling the real LLM.
+
+    Patched on the agent module's singleton, not on `main`: the handler imports
+    it inside the function body, so there is no `main.tutor_agent` attribute.
+    """
+    with patch("tutor_agent.tutor_agent.generate_response", new_callable=AsyncMock) as agent:
+        agent.return_value = "Let me explain that step by step."
+        yield agent
+
+
 class TestAudioIntegration:
     """Integration tests for audio TTS through WebSocket"""
-    
+
     @pytest.mark.asyncio
-    async def test_transcription_triggers_tts_response(self):
+    async def test_transcription_triggers_tts_response(self, mock_agent):
         """
         Test that transcription message triggers TTS generation
         Requirement: 2.1, 2.3
@@ -52,9 +68,13 @@ class TestAudioIntegration:
                     
                     chunk2 = websocket.receive_bytes()
                     assert chunk2 == b'audio_chunk_2'
-    
+
+                    # The spoken text is the agent's answer, not an echo
+                    mock_agent.assert_awaited_once()
+                    assert mock_agent.await_args.kwargs["user_input"] == "Hello, this is a test"
+
     @pytest.mark.asyncio
-    async def test_tts_error_sends_text_fallback(self):
+    async def test_tts_error_sends_text_fallback(self, mock_agent):
         """
         Test that TTS errors result in text fallback message
         Requirement: 2.9
@@ -90,7 +110,10 @@ class TestAudioIntegration:
                     assert error_response["payload"]["module"] == "audio_output_processor"
                     assert error_response["payload"]["error_type"] == "tts_failure"
                     assert "text_fallback" in error_response["payload"]
-                    assert "Test message" in error_response["payload"]["text_fallback"]
+                    # The fallback shows what the tutor would have said aloud
+                    assert error_response["payload"]["text_fallback"] == (
+                        "Let me explain that step by step."
+                    )
 
 
 if __name__ == "__main__":

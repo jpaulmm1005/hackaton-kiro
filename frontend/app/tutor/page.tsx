@@ -105,6 +105,7 @@ export default function TutorPage() {
       {
         baseUrl: wsUrl,
         sessionId: sessionId,
+        accessToken: process.env.NEXT_PUBLIC_ACCESS_TOKEN,
         debug: true,
       },
       {

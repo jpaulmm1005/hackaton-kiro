@@ -13,17 +13,17 @@ A real-time educational assistant that combines audio conversation, visual conte
 ## Tech Stack
 
 ### Frontend
-- Next.js 14 (React 18) with TypeScript
-- Tailwind CSS for styling
+- Next.js 16 (React 19) with TypeScript
+- Tailwind CSS v4 for styling
 - Web Audio API for audio capture/playback
 - WebSocket for real-time communication
 
 ### Backend
-- FastAPI (Python 3.11+)
+- FastAPI (Python 3.10+, 3.11 recommended and used in deployment)
 - Redis for session management
 - OpenAI Whisper for speech-to-text
 - ElevenLabs for text-to-speech
-- GPT-4V and Claude 3.5 Sonnet for vision analysis
+- GPT-4o vision for mathematics/general, Claude 3.5 Sonnet for the design domain
 
 ## Prerequisites
 
@@ -143,12 +143,23 @@ COST_WARNING_THRESHOLD=4.5
 ### Frontend Environment Variables (`.env.local`)
 
 ```env
-# Backend WebSocket URL
+# Backend WebSocket URL (wss:// when the page is served over HTTPS)
 NEXT_PUBLIC_WS_URL=ws://localhost:8000
+
+# Must match ACCESS_TOKEN in the backend. Empty locally, required in production.
+NEXT_PUBLIC_ACCESS_TOKEN=
 
 # Debug mode
 NEXT_PUBLIC_DEBUG_MODE=true
 ```
+
+## Routes
+
+| Route | What it is |
+| --- | --- |
+| `/` | Redirects to `/tutor` |
+| `/tutor` | The tutor interface: push-to-talk, "Show This", domain picker, mute, reset |
+| `/capture-demo` | Screen-capture-only debug page, kept from an early task |
 
 ## Project Structure
 

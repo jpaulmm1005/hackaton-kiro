@@ -7,11 +7,27 @@ Requirements: 15.3, 15.4
 import hashlib
 import logging
 from typing import Optional, AsyncGenerator
+
+# Imported as a module, not by name, so the TTS processor is resolved at call
+# time. Binding it once in __init__ pinned the cache to whatever instance
+# existed when the singleton was first built.
+import audio_output_processor as tts
+from audio_output_processor import TTSError
 from redis_client import redis_client
-from audio_output_processor import get_audio_output_processor, TTSError
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def get_audio_output_processor():
+    """
+    The TTS processor the cache should use right now.
+
+    Deliberately a thin delegate rather than a direct import: resolving through
+    the module means neither this name nor the one in `audio_output_processor`
+    is frozen at import time.
+    """
+    return tts.get_audio_output_processor()
 
 
 class AudioPhraseCache:
@@ -41,11 +57,15 @@ class AudioPhraseCache:
     
     def __init__(self):
         """Initialize the audio phrase cache"""
-        self.audio_processor = get_audio_output_processor()
         logger.info(
             f"AudioPhraseCache initialized: threshold={self.USAGE_THRESHOLD}, "
             f"max_phrases={self.MAX_PHRASES}, max_size={self.MAX_CACHE_SIZE_BYTES} bytes"
         )
+
+    @property
+    def audio_processor(self):
+        """The current TTS processor, resolved on every use"""
+        return get_audio_output_processor()
     
     def _hash_phrase(self, text: str) -> str:
         """

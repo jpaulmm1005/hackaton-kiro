@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     # In production this is the deployed frontend URL.
     allowed_origins: str = "http://localhost:3000,http://localhost:3001"
 
+    # Shared secret the frontend appends to the WebSocket URL. When empty the
+    # socket is open, which is fine locally but leaves a public deployment
+    # paying for anyone who finds the URL.
+    access_token: Optional[str] = None
+
     @property
     def cors_origins(self) -> list[str]:
         """Allowed origins as a list, ignoring blanks"""

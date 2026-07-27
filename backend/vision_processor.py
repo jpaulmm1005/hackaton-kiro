@@ -372,7 +372,6 @@ Format your response as JSON with the following structure:
 
             # Stay within the per-service request budget (Requirements 15.5, 15.6)
             await rate_limiter.acquire("openai")
-            cost_tracker.record("gpt-4v", images=1, output_tokens=500)
 
             try:
                 response = await asyncio.wait_for(
@@ -413,7 +412,17 @@ Format your response as JSON with the following structure:
             
             elapsed_time = asyncio.get_event_loop().time() - start_time
             self.logger.info(f"Vision analysis completed in {elapsed_time:.2f}s")
-            
+
+            # Bill what the call actually consumed, not a guess made before it
+            # was sent (Requirements 15.7, 15.8)
+            usage = getattr(response, "usage", None)
+            cost_tracker.record(
+                "gpt-4v",
+                images=1,
+                input_tokens=getattr(usage, "prompt_tokens", 0) if usage else 0,
+                output_tokens=getattr(usage, "completion_tokens", 0) if usage else 0,
+            )
+
             # Extract response
             analysis_text = response.choices[0].message.content
             
@@ -477,7 +486,7 @@ Description: {description}"""
             
         Returns:
             Tuple of (visual_ref_id, VisualAnalysis object, analysis_text)
-            
+
         Raises:
             InvalidImageFormatError: If format is not supported
             ImageQualityError: If resolution is below minimum
@@ -487,19 +496,43 @@ Description: {description}"""
         """
         # Step 1: Validate and compress
         compressed_image, metadata = self.validate_and_compress(image_blob)
-        
+
         self.logger.info(
             f"Image prepared for analysis: {metadata['width']}x{metadata['height']}px, "
             f"compressed to {metadata['compressed_size']} bytes"
         )
-        
-        # Step 2: Analyze with GPT-4V
-        visual_ref_id, visual_analysis, analysis_text = await self.analyze_with_gpt4v(
-            compressed_image,
-            domain
+
+        # Step 2: Analyze with the model that suits the domain. Claude reads
+        # composition and colour better; GPT-4V is stronger on notation.
+        if domain == "design":
+            return await self._analyze_design_with_claude(compressed_image, domain)
+
+        return await self.analyze_with_gpt4v(compressed_image, domain)
+
+    async def _analyze_design_with_claude(
+        self,
+        compressed_image: bytes,
+        domain: str = "design",
+    ) -> Tuple[str, VisualAnalysis, str]:
+        """
+        Run the Claude design analysis and shape it like the GPT-4V result.
+
+        `analyze_with_claude` returns a dictionary because it is also used on
+        its own; the pipeline needs the same triple every other path returns.
+        """
+        result = await self.analyze_with_claude(compressed_image, domain)
+
+        visual_analysis = VisualAnalysis(
+            visual_ref_id=result['visual_ref_id'],
+            content_types=result['content_types'],
+            extracted_text=None,
+            mathematical_expressions=[],
+            design_elements=result['design_elements'],
         )
-        
-        return visual_ref_id, visual_analysis, analysis_text
+
+        full_analysis = f"Visual Analysis ({domain}):\n{result['analysis_text']}"
+
+        return result['visual_ref_id'], visual_analysis, full_analysis
 
     async def analyze_with_claude(
         self, 
@@ -558,7 +591,6 @@ Provide structured feedback in this format:
 
             # Stay within the per-service request budget (Requirements 15.5, 15.6)
             await rate_limiter.acquire("anthropic")
-            cost_tracker.record("claude", input_tokens=1500, output_tokens=500)
 
             # Call Claude API with timeout
             try:
@@ -595,9 +627,17 @@ Provide structured feedback in this format:
                     "Please try again or use a simpler image."
                 )
             
+            # Bill the tokens the call reported (Requirements 15.7, 15.8)
+            usage = getattr(response, "usage", None)
+            cost_tracker.record(
+                "claude",
+                input_tokens=getattr(usage, "input_tokens", 0) if usage else 0,
+                output_tokens=getattr(usage, "output_tokens", 0) if usage else 0,
+            )
+
             # Extract analysis text
             analysis_text = response.content[0].text
-            
+
             self.logger.info(f"Claude analysis completed for {visual_ref_id}")
             self.logger.debug(f"Analysis response: {analysis_text[:200]}...")
             

@@ -18,6 +18,54 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+# Container signatures used to tell an audio frame from an image frame.
+# Size alone cannot do this: an utterance recorded at the client's 32 kbps
+# crosses any sensible byte threshold after ~2.5 seconds of speech.
+_IMAGE_SIGNATURES = (
+    b"\xff\xd8\xff",          # JPEG
+    b"\x89PNG\r\n\x1a\n",     # PNG
+    b"GIF87a",
+    b"GIF89a",
+)
+_AUDIO_SIGNATURES = (
+    b"\x1a\x45\xdf\xa3",      # WebM / Matroska (MediaRecorder default)
+    b"OggS",                  # Ogg
+    b"ID3",                   # MP3 with tag
+    b"fLaC",
+)
+
+# Fallback for bytes that carry no recognizable header
+_UNKNOWN_BINARY_IMAGE_THRESHOLD = 10240
+
+
+def classify_binary_frame(data: bytes) -> str:
+    """
+    Decide whether a binary WebSocket frame is audio or an image.
+
+    Real captures are identified by their container header. Headerless bytes
+    fall back to the old size heuristic, which is only ever right by accident
+    but keeps unsigned test fixtures behaving predictably.
+
+    Returns:
+        "audio" or "image"
+    """
+    if any(data.startswith(sig) for sig in _IMAGE_SIGNATURES):
+        return "image"
+
+    # RIFF is shared by WAV and WEBP; the form type at offset 8 disambiguates
+    if data.startswith(b"RIFF") and len(data) >= 12:
+        return "image" if data[8:12] == b"WEBP" else "audio"
+
+    if any(data.startswith(sig) for sig in _AUDIO_SIGNATURES):
+        return "audio"
+
+    # MP4/M4A audio puts a size field before the 'ftyp' box
+    if len(data) > 12 and data[4:8] == b"ftyp":
+        return "audio"
+
+    return "image" if len(data) > _UNKNOWN_BINARY_IMAGE_THRESHOLD else "audio"
+
+
 def _verify_approved_endpoints():
     """
     Fail fast if a client is pointed at a host we are not allowed to send user
@@ -100,7 +148,9 @@ async def health_check():
     redis_ok = False
     try:
         await redis_client.client.ping()
-        redis_ok = True
+        # The in-memory stand-in also answers a ping, but reporting it as a
+        # healthy Redis would hide that sessions are not being persisted
+        redis_ok = not redis_client.is_fallback
     except Exception:
         redis_ok = False
 
@@ -108,7 +158,7 @@ async def health_check():
         "status": "healthy" if redis_ok else "degraded",
         "service": "multimodal-ai-tutor",
         "version": "1.0.0",
-        "redis": "connected" if redis_ok else "unavailable",
+        "redis": "connected" if redis_ok else ("in-memory-fallback" if redis_client.is_fallback else "unavailable"),
         "daily_cost_usd": round(cost_tracker.daily_cost, 4),
         "over_budget": cost_tracker.over_budget(),
     }
@@ -142,7 +192,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         await websocket.close(code=1008, reason="Invalid session ID")
         logger.warning("WebSocket connection rejected: invalid session ID")
         return
-    
+
+    # Optional shared-secret gate. Without it a public deployment lets anyone
+    # spend the project's API budget, so ACCESS_TOKEN should always be set in
+    # production; leaving it unset keeps local development frictionless.
+    if settings.access_token:
+        if websocket.query_params.get("token") != settings.access_token:
+            await websocket.close(code=4001, reason="Invalid access token")
+            logger.warning(f"WebSocket rejected for session {session_id}: bad access token")
+            return
+
     # Accept connection
     await websocket.accept()
     logger.info(f"WebSocket connection established for session: {session_id}")
@@ -202,6 +261,14 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             base64.b64decode(payload["audio"]) if payload.get("audio") else None,
                             base64.b64decode(payload["image"]) if payload.get("image") else None,
                         )
+                    elif message_type == MessageType.IMAGE_CAPTURE:
+                        # A screenshot on its own, base64 encoded inside JSON.
+                        # Clients that cannot correlate two binary frames use
+                        # this instead of a raw frame.
+                        image_b64 = payload.get("image") if isinstance(payload, dict) else payload
+                        await handle_image_message(
+                            websocket, session_id, base64.b64decode(image_b64)
+                        )
                     elif message_type == MessageType.TRANSCRIPTION:
                         # Transcription from client (if doing client-side STT)
                         await handle_transcription_message(websocket, session_id, payload)
@@ -243,12 +310,11 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 logger.info(f"Received binary data: {len(binary_data)} bytes for session: {session_id}")
                 
                 try:
-                    # Route binary data based on size heuristic
-                    # Images are typically larger (>10KB), audio chunks smaller
-                    if len(binary_data) > 10240:  # > 10KB, likely an image
+                    # Route by container header, not by size: a spoken sentence
+                    # outgrows any byte threshold long before it stops being audio
+                    if classify_binary_frame(binary_data) == "image":
                         await handle_image_message(websocket, session_id, binary_data)
                     else:
-                        # Likely an audio chunk
                         await handle_audio_message(websocket, session_id, binary_data)
                 except Exception as e:
                     logger.error(f"Error handling binary message: {e}")
@@ -458,7 +524,8 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
     Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 10.2, 10.3, 6.1, 6.2, 6.4, 6.5
     """
     from audio_processor import audio_processor
-    from audio_output_processor import get_audio_output_processor, TTSError
+    from audio_cache import get_audio_phrase_cache
+    from audio_output_processor import TTSError
     from tutor_agent import tutor_agent
     from session_manager import session_manager
     from models import MessageType, ConversationTurn
@@ -525,13 +592,16 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
         # The watchdog is released here on purpose: from this point on the user
         # receives audio, so a "still working" notice would be misleading.
         try:
-            audio_output = get_audio_output_processor()
+            # Route through the phrase cache so repeated tutor lines are only
+            # synthesized once (Requirements 15.3, 15.4). It falls back to a
+            # live TTS call on a cache miss or when Redis is unavailable.
+            audio_output = get_audio_phrase_cache()
 
             # Get target language from session for TTS
             language = session.target_language.value if session.target_language else "en"
-            
+
             logger.info(f"Streaming TTS audio for session: {session_id}")
-            
+
             # Send info message that audio is being generated
             await websocket.send_json({
                 "type": MessageType.INFO,
@@ -540,10 +610,10 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
                     "text": response_text
                 }
             })
-            
+
             # Stream audio chunks to client
             chunk_count = 0
-            async for audio_chunk in audio_output.generate_speech_with_retry(
+            async for audio_chunk in audio_output.get_or_generate(
                 text=response_text,
                 language=language
             ):
@@ -635,6 +705,8 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
     import asyncio
 
     logger.info(f"Processing image capture for session: {session_id} ({len(image_data)} bytes)")
+
+    session = None
 
     try:
         # Get session to determine domain
@@ -772,11 +844,13 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
         })
     
     finally:
-        # Update session last activity
-        try:
-            await session_manager.save(session)
-        except Exception as e:
-            logger.error(f"Failed to save session after image processing: {e}")
+        # Update session last activity. `session` stays None when the lookup
+        # itself failed, and there is nothing to save in that case.
+        if session is not None:
+            try:
+                await session_manager.save(session)
+            except Exception as e:
+                logger.error(f"Failed to save session after image processing: {e}")
 
 
 async def handle_transcription_message(websocket: WebSocket, session_id: str, payload: str):
@@ -788,28 +862,54 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
         session_id: Session identifier
         payload: Transcription text
     """
-    from models import MessageType
-    from audio_output_processor import get_audio_output_processor, TTSError
+    from datetime import datetime
+
+    from models import MessageType, ConversationTurn
+    from audio_cache import get_audio_phrase_cache
+    from audio_output_processor import TTSError
+    from error_handling import send_error, preserve_session
     from session_manager import session_manager
-    
+    from tutor_agent import tutor_agent
+
     logger.info(f"Processing transcription for session: {session_id}")
-    
-    # Get session to determine language
+
+    transcript = payload if isinstance(payload, str) else str(payload or "")
+    if not transcript.strip():
+        await websocket.send_json({
+            "type": MessageType.ERROR,
+            "payload": {
+                "module": "transcription_handler",
+                "error_type": "empty_transcription",
+                "message": "No text received to answer."
+            }
+        })
+        return
+
+    # Get session to determine language and conversation context
+    session = None
     try:
         session = await session_manager.get_or_create(session_id)
         language = session.target_language.value if session.target_language else "en"
     except Exception as e:
         logger.error(f"Failed to get session: {e}")
         language = "en"
-    
-    # TODO: Route to TutorAgentCore once implemented (Task 7.1)
-    # For now, generate a simple echo response for testing
-    response_text = f"You said: {payload}"
-    
+
+    # Same path an audio turn takes, minus the transcription step
     try:
-        # Get audio output processor
-        audio_processor = get_audio_output_processor()
-        
+        response_text = await tutor_agent.generate_response(
+            user_input=transcript,
+            session=session or await session_manager.get_or_create(session_id),
+            visual_analysis=None,
+        )
+    except Exception as e:
+        logger.error(f"Failed to generate tutor response: {e}")
+        await preserve_session(session_id)
+        await send_error(websocket, module="tutor_agent", error=e, session_id=session_id)
+        return
+
+    try:
+        audio_processor = get_audio_phrase_cache()
+
         # Send acknowledgment that processing started
         await websocket.send_json({
             "type": MessageType.INFO,
@@ -818,17 +918,25 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
                 "text": response_text
             }
         })
-        
+
         # Stream TTS audio back to client
-        async for audio_chunk in audio_processor.generate_speech_with_retry(
+        async for audio_chunk in audio_processor.get_or_generate(
             text=response_text,
             language=language
         ):
             # Send audio chunk as binary data
             await websocket.send_bytes(audio_chunk)
-        
+
         logger.info(f"Audio response completed for session: {session_id}")
-    
+
+        if session is not None:
+            session.add_turn(ConversationTurn(
+                user_message=transcript,
+                agent_response=response_text,
+                timestamp=datetime.utcnow(),
+            ))
+            await session_manager.save(session)
+
     except TTSError as e:
         # TTS failed - send text fallback
         logger.error(f"TTS generation failed: {e}")
@@ -881,7 +989,8 @@ async def handle_combined_audio_visual_message(
     from audio_processor import audio_processor
     from vision_processor import VisionProcessor, InvalidImageFormatError, ImageQualityError, AnalysisError
     from tutor_agent import tutor_agent
-    from audio_output_processor import get_audio_output_processor, TTSError
+    from audio_cache import get_audio_phrase_cache
+    from audio_output_processor import TTSError
     from session_manager import session_manager
     from latency_monitor import LatencyWatchdog
     from error_handling import send_error, preserve_session
@@ -1031,9 +1140,9 @@ async def handle_combined_audio_visual_message(
         # notice would only be noise
         await watchdog.stop()
 
-        # Generate TTS audio response
+        # Generate TTS audio response, reusing cached phrases (Req 15.3, 15.4)
         try:
-            audio_output = get_audio_output_processor()
+            audio_output = get_audio_phrase_cache()
             language = session.target_language.value if session.target_language else "en"
             
             logger.info(f"Streaming TTS audio for session: {session_id}")
@@ -1050,7 +1159,7 @@ async def handle_combined_audio_visual_message(
             
             # Stream audio chunks
             chunk_count = 0
-            async for audio_chunk in audio_output.generate_speech_with_retry(
+            async for audio_chunk in audio_output.get_or_generate(
                 text=response_text,
                 language=language
             ):

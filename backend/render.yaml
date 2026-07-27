@@ -26,6 +26,10 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Shared secret for the WebSocket; must match NEXT_PUBLIC_ACCESS_TOKEN
+      # in the Vercel project
+      - key: ACCESS_TOKEN
+        sync: false
       - key: REDIS_URL
         fromService:
           type: redis

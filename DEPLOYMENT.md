@@ -54,9 +54,17 @@ never committed):
 | `OPENAI_API_KEY` | <https://platform.openai.com/api-keys> |
 | `ELEVENLABS_API_KEY` | <https://elevenlabs.io/app/settings/api-keys> |
 | `ANTHROPIC_API_KEY` | <https://console.anthropic.com/settings/keys> |
+| `ACCESS_TOKEN` | Generate one: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 
 Also set `ALLOWED_ORIGINS` to the deployed frontend URL, otherwise the browser
 will block the API calls.
+
+**`ACCESS_TOKEN` is not optional in production.** The WebSocket is otherwise
+open to anyone who finds the URL, and every message they send is billed to your
+OpenAI and ElevenLabs accounts. The same value goes into the frontend as
+`NEXT_PUBLIC_ACCESS_TOKEN`. It is a shared secret visible in the browser
+bundle, so it deters casual abuse rather than a determined attacker — rotate it
+after a public demo.
 
 **Health checks.** Render polls `/health`, which reports Redis connectivity and
 the rolling 24-hour spend:
@@ -70,8 +78,10 @@ the rolling 24-hour spend:
 }
 ```
 
-It returns `"status": "degraded"` when Redis is unreachable, so a restart loop
-is visible in the dashboard instead of silently losing sessions.
+It returns `"status": "degraded"` when Redis is unreachable. The backend then
+falls back to in-process session storage rather than refusing connections, so a
+Redis outage costs you session persistence and multi-instance sharing instead of
+the whole demonstration. `"redis"` reads `in-memory-fallback` in that state.
 
 **Worker count.** Keep `--workers 1`. WebSocket sessions are held per process,
 so a second worker would split a conversation across processes. Scale with
@@ -88,13 +98,16 @@ cd frontend
 vercel --prod
 ```
 
-Set one environment variable in the Vercel project:
+Set these environment variables in the Vercel project:
 
 | Variable | Value |
 | --- | --- |
 | `NEXT_PUBLIC_WS_URL` | `wss://<your-render-service>.onrender.com` |
+| `NEXT_PUBLIC_ACCESS_TOKEN` | The same value as `ACCESS_TOKEN` on Render |
 
 Note the `wss://` scheme: a page served over HTTPS cannot open a `ws://` socket.
+
+The app lives at `/tutor`; `/` redirects there.
 
 Test the production build locally before deploying:
 

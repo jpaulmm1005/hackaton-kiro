@@ -89,6 +89,11 @@ export interface WebSocketClientEvents {
 export interface WebSocketClientConfig {
   baseUrl: string;
   sessionId: string;
+  /**
+   * Shared secret the backend expects when ACCESS_TOKEN is configured there.
+   * Without it a deployed socket is open to anyone who finds the URL.
+   */
+  accessToken?: string;
   reconnectIntervals?: number[]; // Exponential backoff intervals in milliseconds
   maxReconnectInterval?: number; // Maximum interval between reconnection attempts
   debug?: boolean;
@@ -116,6 +121,7 @@ export class WebSocketClient {
     this.config = {
       baseUrl: config.baseUrl,
       sessionId: config.sessionId,
+      accessToken: config.accessToken || '',
       reconnectIntervals: config.reconnectIntervals || [5000, 10000, 20000, 40000], // 5s, 10s, 20s, 40s
       maxReconnectInterval: config.maxReconnectInterval || 60000, // 60s max
       debug: config.debug || false,
@@ -138,8 +144,11 @@ export class WebSocketClient {
     this.isManualDisconnect = false;
     this.updateState(ConnectionState.CONNECTING);
 
-    const wsUrl = `${this.config.baseUrl}/ws/${this.config.sessionId}`;
-    this.log('Connecting to WebSocket', { url: wsUrl });
+    const wsUrl = this.config.accessToken
+      ? `${this.config.baseUrl}/ws/${this.config.sessionId}?token=${encodeURIComponent(this.config.accessToken)}`
+      : `${this.config.baseUrl}/ws/${this.config.sessionId}`;
+    // The token is deliberately kept out of the log line
+    this.log('Connecting to WebSocket', { url: `${this.config.baseUrl}/ws/${this.config.sessionId}` });
 
     try {
       this.ws = new WebSocket(wsUrl);
