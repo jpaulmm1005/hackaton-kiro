@@ -108,7 +108,7 @@ async def test_visual_context_integration():
         # Verify visual context was included
         call_messages = mock_create.call_args.kwargs["messages"]
         visual_found = any(
-            "Visual context analysis" in msg.get("content", "")
+            visual_analysis in msg.get("content", "")
             for msg in call_messages
         )
         assert visual_found

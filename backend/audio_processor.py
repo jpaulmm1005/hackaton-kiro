@@ -76,8 +76,11 @@ class AudioProcessor:
     ENCODER_BITS_PER_SECOND = 32000
 
     def __init__(self):
-        """Initialize AudioProcessor with OpenAI client"""
-        self.client = AsyncOpenAI(api_key=settings.openai_api_key)
+        """Initialize AudioProcessor against Groq's OpenAI-compatible endpoint"""
+        self.client = AsyncOpenAI(
+            api_key=settings.groq_api_key,
+            base_url=settings.groq_base_url,
+        )
         logger.info("AudioProcessor initialized")
 
     def detect_format(self, audio_data: bytes) -> str:
@@ -152,6 +155,16 @@ class AudioProcessor:
             logger.error(f"Failed to get audio duration: {e}")
             raise AudioValidationError(f"Invalid audio format: {str(e)}")
     
+    def _duration_is_exact(self, audio_data: bytes) -> bool:
+        """
+        True when the duration was measured, not inferred from the byte count.
+
+        WAV carries a frame count and PCM has a fixed sample rate, so both are
+        exact. Compressed containers are estimated against a nominal bitrate,
+        which Opus's variable bitrate breaks.
+        """
+        return self.detect_format(audio_data) in ("wav", "pcm")
+
     def _safe_duration(self, audio_data: bytes) -> float:
         """Duration for cost accounting; never raises on unparseable audio"""
         try:
@@ -230,13 +243,24 @@ class AudioProcessor:
         Requirements: 1.4, 1.5, 1.6
         """
         duration = self._get_audio_duration(audio_data)
-        
-        # Check minimum duration
-        if duration < self.MIN_DURATION_SECONDS:
+        exact = self._duration_is_exact(audio_data)
+
+        # Only enforce the minimum when the duration was measured rather than
+        # inferred from the byte count. MediaRecorder encodes Opus, which is
+        # variable bitrate: a genuine two-second utterance can weigh a few
+        # hundred bytes, which the size estimate reads as 0.1s and would
+        # reject. Let Whisper decide instead — it returns an empty transcript
+        # for silence, which the caller already handles (Requirement 1.4).
+        if exact and duration < self.MIN_DURATION_SECONDS:
             raise AudioTooShortError(
                 f"Audio too short: {duration:.2f}s. Minimum duration is {self.MIN_DURATION_SECONDS}s"
             )
-        
+
+        if not exact:
+            # The estimate is unreliable in both directions, so the only useful
+            # guard left is against a payload too large to send at all.
+            return duration, None
+
         # Check maximum duration and truncate if needed
         if duration > self.MAX_DURATION_SECONDS:
             logger.warning(f"Audio duration {duration:.2f}s exceeds maximum {self.MAX_DURATION_SECONDS}s, truncating")
@@ -290,7 +314,7 @@ class AudioProcessor:
                 logger.info(f"Transcribing audio (attempt {attempt + 1}/{self.MAX_RETRIES})")
 
                 response = await self.client.audio.transcriptions.create(
-                    model="whisper-1",
+                    model=settings.transcription_model,
                     file=audio_file,
                     response_format="text"
                 )
@@ -302,7 +326,10 @@ class AudioProcessor:
                     transcript = response.text if hasattr(response, 'text') else str(response)
 
                 # Whisper is billed per audio minute (Requirements 15.7, 15.8)
-                cost_tracker.record("whisper", audio_seconds=self._safe_duration(audio_data))
+                cost_tracker.record(
+                    settings.transcription_model,
+                    audio_seconds=self._safe_duration(audio_data),
+                )
 
                 logger.info(f"Transcription successful: {len(transcript)} characters")
                 return transcript

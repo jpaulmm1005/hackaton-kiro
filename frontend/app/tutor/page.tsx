@@ -85,6 +85,12 @@ function VisualIndicator({ state }: VisualIndicatorProps) {
   );
 }
 
+/**
+ * Shortest hold that can plausibly contain a spoken question. Below this the
+ * button was tapped, not held, and there is nothing to transcribe.
+ */
+const MIN_UTTERANCE_MS = 400;
+
 export default function TutorPage() {
   // State management
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.DISCONNECTED);
@@ -98,7 +104,10 @@ export default function TutorPage() {
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [infoMessage, setInfoMessage] = useState<string>('');
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [sessionId] = useState(() => `session-${Date.now()}`);
+  // Empty on the server: a clock-derived id renders differently there than on
+  // the client and fails hydration. The effect below fills it in after mount,
+  // and every consumer already waits for a non-empty id.
+  const [sessionId, setSessionId] = useState('');
   const [visualConsent, setVisualConsent] = useState<VisualConsent>('unknown');
   const [showPrivacyNotice, setShowPrivacyNotice] = useState(false);
 
@@ -114,8 +123,37 @@ export default function TutorPage() {
    */
   const pendingCaptureRef = useRef<Blob | null>(null);
 
+  /**
+   * Chunks of the reply currently being received.
+   *
+   * The player gives every chunk its own <audio> element, so handing them over
+   * one by one put an audible gap between each of the ~250 pieces of a single
+   * answer. Collecting them and playing the concatenation makes the reply one
+   * continuous sound. MP3 frames concatenate directly, which is the format the
+   * backend streams.
+   */
+  const audioBufferRef = useRef<ArrayBuffer[]>([]);
+
+  /**
+   * Latest teaching settings, for the connect handler to replay.
+   *
+   * That handler is created once per session id, so reading the state directly
+   * would resend whatever was selected at mount every time the socket
+   * reconnects, silently undoing the user's choices.
+   */
+  const settingsRef = useRef({ domain, targetLanguage, proficiency, visualConsent });
+  settingsRef.current = { domain, targetLanguage, proficiency, visualConsent };
+
+  // Mint the session id on the client only, for the hydration reason above
+  useEffect(() => {
+    setSessionId(`session-${Date.now()}`);
+  }, []);
+
   // Initialize handlers
   useEffect(() => {
+    // Nothing to connect to until the id exists (first render on the client)
+    if (!sessionId) return;
+
     // Initialize WebSocket client
     const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000';
     wsClientRef.current = createWebSocketClient(
@@ -129,15 +167,46 @@ export default function TutorPage() {
         onConnectionStateChange: (state) => {
           setConnectionState(state);
           if (state === ConnectionState.CONNECTED) {
+            // The selector already shows a language, but until now it only
+            // reached the backend if the user changed it. Left unsent, the
+            // session had no target language: replies came back in English
+            // and the synthesiser guessed an accent for them.
+            const current = settingsRef.current;
+            wsClientRef.current?.sendControl('set_language', {
+              language: current.targetLanguage,
+              proficiency_level: current.proficiency,
+            });
+            wsClientRef.current?.sendControl('change_domain', {
+              domain: current.domain,
+            });
+
+            // A remembered answer is restored from localStorage, which stops
+            // the notice from being shown again — but sessions are per page
+            // load, so without replaying it the backend keeps refusing screen
+            // capture and asking for a notice the user can no longer reach.
+            if (current.visualConsent !== 'unknown') {
+              wsClientRef.current?.sendControl('set_visual_consent', {
+                granted: current.visualConsent === 'granted',
+              });
+            }
+
             setInfoMessage('Connected to tutor service');
             setTimeout(() => setInfoMessage(''), 3000);
           }
         },
         onAudioChunk: (audioData) => {
-          // Enqueue audio for playback
-          if (audioOutputRef.current) {
-            audioOutputRef.current.enqueueAudio(audioData);
-          }
+          // Hold the chunk until the reply is complete; see audioBufferRef
+          audioBufferRef.current.push(audioData);
+        },
+        onAudioComplete: () => {
+          const chunks = audioBufferRef.current;
+          audioBufferRef.current = [];
+
+          if (chunks.length === 0 || !audioOutputRef.current) return;
+
+          audioOutputRef.current.enqueueAudio(
+            new Blob(chunks, { type: 'audio/mpeg' })
+          );
         },
         onError: (error) => {
           setErrorMessage(error.message);
@@ -165,11 +234,22 @@ export default function TutorPage() {
         onStateChange: (state) => {
           setMicState(state);
         },
-        onUtterance: (utterance) => {
+        onUtterance: (utterance, durationMs) => {
           // Send the complete recording, not the individual encoder slices:
           // only the first slice carries the container header, so the backend
           // can only decode the whole thing.
           if (!wsClientRef.current?.isConnected()) return;
+
+          // A tap rather than a hold captures no speech, but the backend can
+          // no longer reject it on length: compressed audio has no reliable
+          // duration to measure. Left through, the tutor answers a question
+          // nobody asked. Only the client knows how long the button was held.
+          if (durationMs < MIN_UTTERANCE_MS) {
+            pendingCaptureRef.current = null;
+            setInfoMessage('Hold the button while you speak, then release.');
+            setTimeout(() => setInfoMessage(''), 4000);
+            return;
+          }
 
           const pendingCapture = pendingCaptureRef.current;
 

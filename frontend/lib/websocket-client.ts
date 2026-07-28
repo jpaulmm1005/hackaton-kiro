@@ -23,6 +23,8 @@ export enum MessageType {
   INFO = 'info',
   /** Audio and a screenshot in one turn, processed in parallel by the backend */
   AUDIO_VISUAL = 'audio_visual',
+  /** The synthesised reply is fully sent; no more binary frames for this turn */
+  AUDIO_COMPLETE = 'audio_complete',
 }
 
 /**
@@ -83,6 +85,8 @@ export interface WebSocketClientEvents {
   onAudioChunk?: (audioData: ArrayBuffer) => void;
   onError?: (error: ErrorPayload) => void;
   onInfo?: (info: InfoPayload) => void;
+  /** Every chunk of the current reply has arrived */
+  onAudioComplete?: () => void;
 }
 
 /**
@@ -299,6 +303,11 @@ export class WebSocketClient {
           this.events.onError(message.payload as ErrorPayload);
         } else if (message.type === MessageType.INFO && this.events.onInfo) {
           this.events.onInfo(message.payload as InfoPayload);
+        } else if (
+          message.type === MessageType.AUDIO_COMPLETE &&
+          this.events.onAudioComplete
+        ) {
+          this.events.onAudioComplete();
         }
       } catch (error) {
         this.log('Failed to parse JSON message', error, 'error');

@@ -21,19 +21,25 @@ A real-time educational assistant that combines audio conversation, visual conte
 ### Backend
 - FastAPI (Python 3.10+, 3.11 recommended and used in deployment)
 - Redis for session management
-- OpenAI Whisper for speech-to-text
+- Groq (Whisper large-v3-turbo) for speech-to-text
+- Groq (Llama 3.3 70B) for tutor responses
 - ElevenLabs for text-to-speech
-- GPT-4o vision for mathematics/general, Claude 3.5 Sonnet for the design domain
+- Gemini 2.5 Flash for visual analysis; Claude 3.5 Sonnet for the design domain
+
+Every provider on the main path runs on a free tier, so a full demo costs
+nothing. Groq and Gemini both speak the OpenAI wire protocol, so switching back
+to OpenAI is a matter of two environment variables.
 
 ## Prerequisites
 
 - Node.js 18+ and npm
 - Python 3.11+
-- Redis (local or Redis Cloud)
-- API Keys:
-  - OpenAI API key
-  - ElevenLabs API key
-  - Anthropic API key (for Claude)
+- Redis (optional — the backend falls back to in-memory sessions)
+- API Keys (all free, no credit card):
+  - Groq — <https://console.groq.com/keys>
+  - Google Gemini — <https://aistudio.google.com/apikey>
+  - ElevenLabs — <https://elevenlabs.io/app/settings/api-keys>
+  - Anthropic — optional, design domain only
 
 ## Installation
 
@@ -124,9 +130,10 @@ Frontend will be available at: http://localhost:3000
 
 ```env
 # API Keys
-OPENAI_API_KEY=sk-proj-...
-ELEVENLABS_API_KEY=...
-ANTHROPIC_API_KEY=sk-ant-...
+GROQ_API_KEY=gsk_...
+GEMINI_API_KEY=AIza...
+ELEVENLABS_API_KEY=sk_...
+# ANTHROPIC_API_KEY=sk-ant-...   # optional, design domain only
 
 # Redis
 REDIS_URL=redis://localhost:6379
@@ -280,7 +287,9 @@ npm run format
 
 ### API Key Errors
 - Verify all API keys are set in backend/.env
-- Check API key format (OpenAI: sk-proj-..., Anthropic: sk-ant-...)
+- Check API key format (Groq: gsk_..., Gemini: AIza..., ElevenLabs: sk_...)
+- On Gemini, a 429 usually means the project has billing enabled and left the
+  free tier, not that you exceeded the quota
 
 ## License
 

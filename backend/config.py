@@ -11,10 +11,36 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables"""
     
     # API Keys
-    openai_api_key: str
+    # Groq serves both Whisper (STT) and the text model; Gemini handles vision.
+    # Both speak the OpenAI wire protocol, so a single SDK covers all three.
+    groq_api_key: str
+    gemini_api_key: str
     elevenlabs_api_key: str
-    anthropic_api_key: str
-    
+
+    # Optional so an .env still carrying the old OpenAI/Anthropic keys loads
+    # without error. Nothing reads them any more.
+    openai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+
+    # Provider endpoints. Overridable so a swap back to OpenAI is one env var.
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+    # Models, kept here so the free-tier choices are visible in one place.
+    transcription_model: str = "whisper-large-v3-turbo"
+    tutor_model: str = "llama-3.3-70b-versatile"
+    # Pinned rather than an alias like gemini-flash-latest: an alias can shift
+    # under a live demo. Chosen over the larger Flash models because their free
+    # tier allows only 20 requests a day, which one demo exhausts; this one
+    # sustained 8 back-to-back calls with room to spare. 2.5-flash is retired
+    # for new API keys.
+    vision_model: str = "gemini-3.1-flash-lite"
+
+    # Gemini 3 models reason before answering, which costs 8-11s on an image
+    # analysis that needs none of it. Disabling it brings a screen capture back
+    # to ~1s, inside the 4s budget of Requirement 4.7.
+    vision_reasoning_effort: str = "none"
+
     # Redis Configuration
     redis_url: str = "redis://localhost:6379"
     redis_password: Optional[str] = None

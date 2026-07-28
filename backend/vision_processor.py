@@ -75,14 +75,22 @@ class VisionProcessor:
     ANALYSIS_TIMEOUT_SECONDS = 4  # Maximum time for visual analysis per Requirement 4.7
     
     def __init__(self):
-        """Initialize the vision processor with OpenAI and Anthropic clients"""
+        """Initialize the vision processor with Gemini and Anthropic clients"""
         self.logger = logging.getLogger(__name__)
-        
-        # Initialize OpenAI async client for GPT-4V (mathematics domain)
-        self.openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
-        
-        # Initialize Anthropic async client for Claude 3.5 Sonnet (design domain)
-        self.anthropic_client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+
+        # Gemini serves the mathematics domain through its OpenAI-compatible
+        # endpoint, so the attribute name and call shape stay unchanged.
+        self.openai_client = AsyncOpenAI(
+            api_key=settings.gemini_api_key,
+            base_url=settings.gemini_base_url,
+        )
+
+        # Claude 3.5 Sonnet still backs the design domain, which sits outside
+        # the MVP. Without a key the client still constructs — calls fail at
+        # request time rather than taking the whole app down at import.
+        self.anthropic_client = AsyncAnthropic(
+            api_key=settings.anthropic_api_key or "unset"
+        )
     
     def validate_format(self, image: Image.Image) -> None:
         """
@@ -160,9 +168,11 @@ class VisionProcessor:
             CompressionError: If compression fails or cannot meet size constraints
         """
         try:
-            # Load image
+            # Load image. The mode conversions below drop `format`, so read it
+            # while it is still there.
             img = Image.open(io.BytesIO(image_blob))
-            
+            original_format = img.format
+
             # Convert RGBA to RGB if necessary (for JPEG compatibility)
             if img.mode in ('RGBA', 'LA', 'P'):
                 # Create white background
@@ -178,9 +188,20 @@ class VisionProcessor:
             elif img.mode not in ('RGB', 'L'):
                 img = img.convert('RGB')
             
+            # Re-encoding a JPEG that already fits only makes it bigger: the
+            # screen captures arrive at quality 85 with no chroma subsampling,
+            # and a second pass inflated one 114KB capture to 135KB. Sending
+            # the original costs less and loses no detail to a second lossy
+            # round-trip.
+            if original_format == 'JPEG' and len(image_blob) <= max_size:
+                self.logger.info(
+                    f"Image already within budget at {len(image_blob)} bytes, kept as-is"
+                )
+                return image_blob
+
             quality = self.INITIAL_QUALITY
             compressed = None
-            
+
             # Iteratively reduce quality until size constraint is met
             while quality >= self.MIN_QUALITY:
                 buffer = io.BytesIO()
@@ -376,7 +397,7 @@ Format your response as JSON with the following structure:
             try:
                 response = await asyncio.wait_for(
                     self.openai_client.chat.completions.create(
-                        model="gpt-4o",  # Using gpt-4o which has vision capabilities
+                        model=settings.vision_model,
                         messages=[
                             {
                                 "role": "user",
@@ -396,7 +417,13 @@ Format your response as JSON with the following structure:
                             }
                         ],
                         max_tokens=500,
-                        temperature=0.3  # Lower temperature for more consistent analysis
+                        temperature=0.3,  # Lower temperature for more consistent analysis
+                        reasoning_effort=settings.vision_reasoning_effort,
+                        # Both domain prompts ask for JSON, but the model wraps
+                        # it in prose and markdown unless constrained, which
+                        # dropped every extracted equation into the raw-text
+                        # fallback below.
+                        response_format={"type": "json_object"}
                     ),
                     timeout=self.ANALYSIS_TIMEOUT_SECONDS
                 )
@@ -417,7 +444,7 @@ Format your response as JSON with the following structure:
             # was sent (Requirements 15.7, 15.8)
             usage = getattr(response, "usage", None)
             cost_tracker.record(
-                "gpt-4v",
+                settings.vision_model,
                 images=1,
                 input_tokens=getattr(usage, "prompt_tokens", 0) if usage else 0,
                 output_tokens=getattr(usage, "completion_tokens", 0) if usage else 0,

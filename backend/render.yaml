@@ -20,10 +20,13 @@ services:
       - key: PYTHON_VERSION
         value: "3.11"
       # Secrets are set in the Render dashboard, never committed
-      - key: OPENAI_API_KEY
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
         sync: false
       - key: ELEVENLABS_API_KEY
         sync: false
+      # Optional: only the design domain calls Anthropic
       - key: ANTHROPIC_API_KEY
         sync: false
       # Shared secret for the WebSocket; must match NEXT_PUBLIC_ACCESS_TOKEN

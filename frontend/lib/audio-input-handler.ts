@@ -137,6 +137,18 @@ export class AudioInputHandler {
   private isRecording: boolean = false;
   private lastAudioLevel: number = -Infinity;
   private recordingStartedAt: number = 0;
+
+  /**
+   * Set when the button is released while `startRecording` is still awaiting
+   * the microphone.
+   *
+   * Acquiring the stream takes long enough that a normal press-and-release can
+   * finish first. `stopRecording` used to return early because `isRecording`
+   * was still false, leaving the recorder to start with nobody to stop it: the
+   * next press reported "already recording" and the next release shipped the
+   * previous attempt's audio.
+   */
+  private stopRequestedDuringStart: boolean = false;
   private recordingMimeType: string = '';
   private maxDurationTimer: NodeJS.Timeout | null = null;
 
@@ -234,16 +246,27 @@ export class AudioInputHandler {
    */
   async startRecording(): Promise<void> {
     this.log('Starting recording', { mode: this.currentMode });
-    
+
+    this.stopRequestedDuringStart = false;
+
     if (!this.audioStream) {
       await this.initialize();
     }
-    
+
     if (this.isRecording) {
       this.log('Already recording', null, 'warn');
       return;
     }
-    
+
+    // Released before the microphone was ready: there is nothing worth
+    // recording, so leave without arming the recorder.
+    if (this.stopRequestedDuringStart) {
+      this.stopRequestedDuringStart = false;
+      this.log('Released before the microphone was ready, not recording', null, 'warn');
+      this.updateState(MicrophoneState.INACTIVE);
+      return;
+    }
+
     try {
       this.updateState(MicrophoneState.ACTIVE);
       
@@ -318,6 +341,9 @@ export class AudioInputHandler {
     this.log('Stopping recording');
     
     if (!this.isRecording || !this.mediaRecorder) {
+      // A start may still be awaiting the microphone; tell it to give up
+      // rather than leave a recorder running that nobody will ever stop.
+      this.stopRequestedDuringStart = true;
       this.log('Not currently recording', null, 'warn');
       return;
     }

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from main import classify_binary_frame
+from config import settings
 
 
 WEBM_HEADER = b"\x1a\x45\xdf\xa3"
@@ -152,6 +153,6 @@ class TestVisionCostReflectsRealUsage:
             await processor.analyze_with_gpt4v(b"jpeg-bytes", domain="mathematics")
 
         totals = cost_tracker.totals_by_service()
-        assert totals["gpt-4v"].input_tokens == 1234
-        assert totals["gpt-4v"].output_tokens == 321
+        assert totals[settings.vision_model].input_tokens == 1234
+        assert totals[settings.vision_model].output_tokens == 321
         cost_tracker.reset()

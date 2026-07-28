@@ -9,6 +9,7 @@ from datetime import datetime
 
 from tutor_agent import TutorAgentCore, MATHEMATICS_PROMPT, GENERAL_PROMPT
 from models import SessionState, ConversationTurn, TeachingDomain, LanguageCode, ProficiencyLevel
+from config import settings
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ class TestTutorAgentCore:
     
     def test_initialization(self, tutor_agent):
         """Test TutorAgentCore initializes correctly"""
-        assert tutor_agent.model == "gpt-4o"  # cheaper than gpt-4 at comparable quality
+        assert tutor_agent.model == settings.tutor_model  # free tier, see config
         assert tutor_agent.max_tokens == 500
         assert tutor_agent.temperature == 0.7
         assert TeachingDomain.MATHEMATICS in tutor_agent.domain_prompts
@@ -118,7 +119,6 @@ class TestTutorAgentCore:
         
         # Last message should be visual context
         assert context[-1]["role"] == "system"
-        assert "Visual context analysis" in context[-1]["content"]
         assert visual_analysis in context[-1]["content"]
     
     def test_get_system_prompt_mathematics(self, tutor_agent):
@@ -190,7 +190,7 @@ class TestTutorAgentCore:
             mock_create.assert_called_once()
             call_args = mock_create.call_args
             
-            assert call_args.kwargs["model"] == "gpt-4o"
+            assert call_args.kwargs["model"] == settings.tutor_model
             assert call_args.kwargs["max_tokens"] == 500
             assert call_args.kwargs["temperature"] == 0.7
             
@@ -221,7 +221,7 @@ class TestTutorAgentCore:
             
             # Check that visual context appears in messages
             visual_context_found = any(
-                "Visual context analysis" in msg.get("content", "")
+                visual_analysis in msg.get("content", "")
                 for msg in messages
             )
             assert visual_context_found

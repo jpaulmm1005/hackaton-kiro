@@ -31,9 +31,11 @@ HISTORY_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
 # Requirements 13.5, 13.6: the only hosts user data may be sent to
 ALLOWED_API_HOSTS = frozenset({
-    "api.openai.com",
-    "api.elevenlabs.io",
-    "api.anthropic.com",
+    "api.groq.com",                        # Whisper transcription + tutor model
+    "generativelanguage.googleapis.com",   # Gemini visual analysis
+    "api.elevenlabs.io",                   # Speech synthesis
+    "api.anthropic.com",                   # Design domain only
+    "api.openai.com",                      # Retained for a swap back to OpenAI
 })
 
 

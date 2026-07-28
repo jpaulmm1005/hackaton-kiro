@@ -31,7 +31,9 @@ class AudioOutputProcessor:
     
     # ElevenLabs API configuration
     BASE_URL = "https://api.elevenlabs.io/v1"
-    DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"  # Rachel voice (clear, professional)
+    # Jessica: clear and expressive. Rachel, the previous default, is a library
+    # voice, and the free tier rejects those over the API with a 402.
+    DEFAULT_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
 
     # `eleven_turbo_v2` is English-only. The tutor has to speak Spanish, French
     # and Mandarin as well (Requirements 2.7, 2.8, 8.7), and the v2.5 turbo

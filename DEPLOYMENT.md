@@ -51,17 +51,18 @@ never committed):
 
 | Variable | Where to get it |
 | --- | --- |
-| `OPENAI_API_KEY` | <https://platform.openai.com/api-keys> |
+| `GROQ_API_KEY` | <https://console.groq.com/keys> |
+| `GEMINI_API_KEY` | <https://aistudio.google.com/apikey> |
 | `ELEVENLABS_API_KEY` | <https://elevenlabs.io/app/settings/api-keys> |
-| `ANTHROPIC_API_KEY` | <https://console.anthropic.com/settings/keys> |
+| `ANTHROPIC_API_KEY` | Optional, design domain only: <https://console.anthropic.com/settings/keys> |
 | `ACCESS_TOKEN` | Generate one: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 
 Also set `ALLOWED_ORIGINS` to the deployed frontend URL, otherwise the browser
 will block the API calls.
 
 **`ACCESS_TOKEN` is not optional in production.** The WebSocket is otherwise
-open to anyone who finds the URL, and every message they send is billed to your
-OpenAI and ElevenLabs accounts. The same value goes into the frontend as
+open to anyone who finds the URL, and every message they send eats the daily
+free-tier quota you need for the demo. The same value goes into the frontend as
 `NEXT_PUBLIC_ACCESS_TOKEN`. It is a shared secret visible in the browser
 bundle, so it deters casual abuse rather than a determined attacker — rotate it
 after a public demo.

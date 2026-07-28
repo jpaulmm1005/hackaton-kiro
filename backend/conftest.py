@@ -14,9 +14,18 @@ import sys
 
 import pytest
 import fakeredis.aioredis
+from dotenv import load_dotenv
 
 # Make sure the backend package modules are importable regardless of the cwd
 sys.path.insert(0, os.path.dirname(__file__))
+
+# Settings requires these, so seed placeholders before anything imports config.
+# Load .env into the environment first: pydantic-settings ranks environment
+# variables above the .env file, so seeding unconditionally would mask real
+# credentials and silently skip every `live_api` test.
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+for _required_key in ("GROQ_API_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY"):
+    os.environ.setdefault(_required_key, "your-placeholder-key")
 
 from redis_client import redis_client  # noqa: E402
 
@@ -34,15 +43,19 @@ def _is_placeholder(value: str) -> bool:
 
 
 def has_real_api_keys() -> bool:
-    """True when every third-party API key looks like a real credential"""
+    """
+    True when every third-party API key looks like a real credential.
+
+    Anthropic is excluded: it only backs the design domain, which is optional.
+    """
     from config import settings
 
     return not any(
         _is_placeholder(key)
         for key in (
-            settings.openai_api_key,
+            settings.groq_api_key,
+            settings.gemini_api_key,
             settings.elevenlabs_api_key,
-            settings.anthropic_api_key,
         )
     )
 

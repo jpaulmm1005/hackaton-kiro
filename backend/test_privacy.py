@@ -58,9 +58,11 @@ class TestApprovedEndpoints:
 
     def test_allow_list_has_no_extras(self):
         assert ALLOWED_API_HOSTS == {
-            "api.openai.com",
+            "api.groq.com",
+            "generativelanguage.googleapis.com",
             "api.elevenlabs.io",
             "api.anthropic.com",
+            "api.openai.com",
         }
 
 

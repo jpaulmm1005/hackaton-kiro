@@ -70,16 +70,19 @@ class TutorAgentCore:
     """
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=settings.openai_api_key)
+        self.client = AsyncOpenAI(
+            api_key=settings.groq_api_key,
+            base_url=settings.groq_base_url,
+        )
         self.domain_prompts = {
             TeachingDomain.MATHEMATICS: MATHEMATICS_PROMPT,
             TeachingDomain.LANGUAGE_LEARNING: LANGUAGE_LEARNING_PROMPT,
             TeachingDomain.DESIGN: DESIGN_PROMPT,
             TeachingDomain.GENERAL: GENERAL_PROMPT
         }
-        # gpt-4o costs roughly a tenth of gpt-4 per token at comparable quality,
-        # which is what keeps the demo inside the daily budget (Requirement 15.9)
-        self.model = "gpt-4o"
+        # Groq's free tier costs nothing at all, which is what keeps the demo
+        # inside the daily budget (Requirement 15.9)
+        self.model = settings.tutor_model
         self.max_tokens = 500  # Cost optimization: limit response length
         self.temperature = 0.7  # Balanced creativity and consistency
     
@@ -189,14 +192,27 @@ class TutorAgentCore:
                 "content": turn.agent_response
             })
         
+        # Fall back to the last screenshot analysed in this session. Only the
+        # turn that carried the image passes one in explicitly, so a spoken
+        # follow-up ("can you see it?") reached a text-only model with no trace
+        # of the capture — and it answered that it cannot see images.
+        if not visual_analysis and session.visual_analyses:
+            visual_analysis = list(session.visual_analyses.values())[-1]
+
+
         # Add visual context if provided
         if visual_analysis:
             messages.append({
                 "role": "system",
-                "content": f"Visual context analysis: {visual_analysis}"
+                "content": (
+                    "The learner shared their screen. This is what it shows, "
+                    f"described for you: {visual_analysis}\n"
+                    "Treat it as something you can see, and answer questions "
+                    "about it directly."
+                )
             })
             logger.debug(f"Added visual context to conversation for session {session.session_id}")
-        
+
         return messages
     
     def _get_system_prompt(self, session: SessionState) -> str:
@@ -233,6 +249,16 @@ class TutorAgentCore:
                 target_language=target_language,
                 proficiency_level=proficiency_level
             )
+
+        # Every other domain has an English prompt, so the model answers in
+        # English regardless of what the learner picked. Speech synthesis
+        # already follows `target_language`, so without this the tutor was read
+        # aloud by a Spanish voice pronouncing English words.
+        if session.target_language and session.target_language.value != "en":
+            language_name = LANGUAGE_NAMES.get(
+                session.target_language.value, session.target_language.value
+            )
+            return f"{prompt_template}\n\nRespond entirely in {language_name}."
 
         return prompt_template
 

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional
+import asyncio
 import logging
 
 # Configure logging
@@ -88,6 +89,38 @@ def _verify_approved_endpoints():
     logger.info("All API clients point at approved endpoints")
 
 
+async def _warm_up_providers() -> None:
+    """
+    Open a connection to each provider with a throwaway request.
+
+    Failures are logged and swallowed: a cold first request is slow, but a
+    warm-up that cannot reach the provider must not stop the app from starting.
+    """
+    from tutor_agent import tutor_agent
+    from vision_processor import VisionProcessor
+
+    async def _warm(name, coro):
+        try:
+            await coro
+            logger.info(f"Warmed up {name}")
+        except Exception as exc:
+            logger.warning(f"Could not warm up {name}: {exc}")
+
+    await asyncio.gather(
+        _warm("Groq", tutor_agent.client.chat.completions.create(
+            model=settings.tutor_model,
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=1,
+        )),
+        _warm("Gemini", VisionProcessor().openai_client.chat.completions.create(
+            model=settings.vision_model,
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=1,
+            reasoning_effort=settings.vision_reasoning_effort,
+        )),
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -109,6 +142,12 @@ async def lifespan(app: FastAPI):
 
     # Log API usage and cost every 60 seconds (Requirement 15.7)
     await cost_tracker.start_reporting()
+
+    # The first call to each provider pays TLS setup and a cold model: measured
+    # at 38s against Gemini, which would blow the 4s analysis budget on the
+    # demo's very first screen capture. Warm the connections in the background
+    # so startup is not blocked (Requirement 14.1).
+    asyncio.create_task(_warm_up_providers())
 
     yield
 
@@ -642,7 +681,7 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
             audio_output = get_audio_phrase_cache()
 
             # Get target language from session for TTS
-            language = session.target_language.value if session.target_language else "en"
+            language = session.target_language.value if session.target_language else None
 
             logger.info(f"Streaming TTS audio for session: {session_id}")
 
@@ -665,6 +704,7 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
                 await websocket.send_bytes(audio_chunk)
                 chunk_count += 1
             
+            await websocket.send_json({"type": MessageType.AUDIO_COMPLETE, "payload": {}})
             logger.info(f"Audio response completed: {chunk_count} chunks sent for session: {session_id}")
         
         except TTSError as e:
@@ -890,9 +930,17 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
     finally:
         # Update session last activity. `session` stays None when the lookup
         # itself failed, and there is nothing to save in that case.
+        #
+        # Re-read first: this copy was fetched before the analysis ran, and
+        # `store_visual_analysis` has since written the result. Saving the old
+        # object put the session back to how it looked before the screenshot,
+        # so a spoken follow-up found no visual context and the tutor answered
+        # that it cannot see the screen.
         if session is not None:
             try:
-                await session_manager.save(session)
+                await session_manager.save(
+                    await session_manager.get_or_create(session_id)
+                )
             except Exception as e:
                 logger.error(f"Failed to save session after image processing: {e}")
 
@@ -933,7 +981,7 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
     session = None
     try:
         session = await session_manager.get_or_create(session_id)
-        language = session.target_language.value if session.target_language else "en"
+        language = session.target_language.value if session.target_language else None
     except Exception as e:
         logger.error(f"Failed to get session: {e}")
         language = "en"
@@ -971,6 +1019,7 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
             # Send audio chunk as binary data
             await websocket.send_bytes(audio_chunk)
 
+        await websocket.send_json({"type": MessageType.AUDIO_COMPLETE, "payload": {}})
         logger.info(f"Audio response completed for session: {session_id}")
 
         if session is not None:
@@ -1187,7 +1236,7 @@ async def handle_combined_audio_visual_message(
         # Generate TTS audio response, reusing cached phrases (Req 15.3, 15.4)
         try:
             audio_output = get_audio_phrase_cache()
-            language = session.target_language.value if session.target_language else "en"
+            language = session.target_language.value if session.target_language else None
             
             logger.info(f"Streaming TTS audio for session: {session_id}")
             
@@ -1210,6 +1259,7 @@ async def handle_combined_audio_visual_message(
                 await websocket.send_bytes(audio_chunk)
                 chunk_count += 1
             
+            await websocket.send_json({"type": MessageType.AUDIO_COMPLETE, "payload": {}})
             logger.info(f"Audio response completed: {chunk_count} chunks sent")
         
         except TTSError as e:

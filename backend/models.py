@@ -20,6 +20,10 @@ class MessageType(str, Enum):
     CONTROL = "control"
     INFO = "info"
     AUDIO_VISUAL = "audio_visual"  # audio + screenshot in one turn
+    # Marks the end of a synthesised reply. The stream is otherwise only
+    # bounded by silence, which leaves the client unable to tell a finished
+    # answer from a slow one — and unable to play the chunks as one sound.
+    AUDIO_COMPLETE = "audio_complete"
 
 
 class TeachingDomain(str, Enum):

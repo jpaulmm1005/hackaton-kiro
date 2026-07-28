@@ -29,8 +29,13 @@ class TestEstimateCost:
         cost = estimate_cost("gpt-4", input_tokens=1000, output_tokens=1000)
         assert cost == pytest.approx(0.03 + 0.06)
 
-    def test_elevenlabs_is_billed_per_character(self):
-        assert estimate_cost("elevenlabs", characters=1000) == pytest.approx(0.18)
+    def test_elevenlabs_paid_plan_is_billed_per_character(self):
+        assert estimate_cost("elevenlabs-paid", characters=1000) == pytest.approx(0.18)
+
+    def test_elevenlabs_free_tier_costs_nothing(self):
+        # The free tier returns 402 rather than billing, so spend is genuinely
+        # zero and the reported daily total has to say so.
+        assert estimate_cost("elevenlabs", characters=1000) == 0.0
 
     def test_unknown_service_costs_nothing(self):
         assert estimate_cost("mystery", input_tokens=10_000) == 0.0
@@ -117,11 +122,15 @@ class TestBudget:
 
     def test_tts_dominates_the_cost_of_a_demo(self, tracker):
         """
-        Text-to-speech is the budget driver, which is what makes the phrase
-        cache (task 4.2) load-bearing for Requirement 15.8.
+        On a paid plan text-to-speech is the budget driver, which is what makes
+        the phrase cache (task 4.2) load-bearing for Requirement 15.8.
+
+        Measured against the paid rate on purpose: the demo runs on the free
+        tier at zero cost, so only `elevenlabs-paid` still exercises the budget
+        logic this test exists to protect.
         """
         for _ in range(100):
-            tracker.record("elevenlabs", characters=400)
+            tracker.record("elevenlabs-paid", characters=400)
 
         tts_cost = tracker.daily_cost
         assert tts_cost > 5.0, (
@@ -141,7 +150,7 @@ class TestBudget:
             tracker.record("whisper", audio_seconds=10)
             tracker.record("gpt-4o", input_tokens=500, output_tokens=200)
         for _ in range(billed_calls):
-            tracker.record("elevenlabs", characters=400)
+            tracker.record("elevenlabs-paid", characters=400)
 
         assert tracker.over_budget() is False, f"daily cost was ${tracker.daily_cost:.2f}"
 

@@ -17,6 +17,7 @@ from audio_processor import (
     TranscriptionError
 )
 from models import MessageType, SessionState, TeachingDomain
+from config import settings
 
 
 # Helper function to create test audio (raw PCM)
@@ -156,7 +157,7 @@ class TestWhisperAPIIntegration:
             
             # Verify correct model is used
             call_kwargs = mock_create.call_args[1]
-            assert call_kwargs['model'] == 'whisper-1'
+            assert call_kwargs['model'] == settings.transcription_model
     
     @pytest.mark.asyncio
     async def test_transcription_retry_on_failure(self, audio_processor):

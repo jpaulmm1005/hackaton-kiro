@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from tutor_agent import TutorAgentCore
 from models import SessionState, ConversationTurn, TeachingDomain
+from config import settings
 from datetime import datetime
 
 
@@ -54,7 +55,7 @@ async def test_tutor_agent_basic_flow():
         call_kwargs = mock_create.call_args.kwargs
         
         # Check model and parameters
-        assert call_kwargs["model"] == "gpt-4o"
+        assert call_kwargs["model"] == settings.tutor_model
         assert call_kwargs["max_tokens"] == 500
         assert call_kwargs["temperature"] == 0.7
         
@@ -101,7 +102,7 @@ async def test_tutor_agent_with_visual_context():
         # Verify visual context was included
         messages = mock_create.call_args.kwargs["messages"]
         visual_msg_found = any(
-            "Visual context analysis" in msg.get("content", "")
+            visual_analysis in msg.get("content", "")
             for msg in messages
         )
         assert visual_msg_found

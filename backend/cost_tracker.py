@@ -44,8 +44,18 @@ PRICING: Dict[str, ServicePricing] = {
     "gpt-4v": ServicePricing(
         per_1k_input_tokens=0.01, per_1k_output_tokens=0.03, per_image=0.00765
     ),
-    "elevenlabs": ServicePricing(per_1k_characters=0.18),
+    # Paid-plan rate, kept for anyone who upgrades. The demo runs on the free
+    # tier, which cannot bill: it stops serving with a 402 instead. Recording
+    # the paid rate reported $0.30 of spend that never happened.
+    "elevenlabs-paid": ServicePricing(per_1k_characters=0.18),
+    "elevenlabs": ServicePricing(),
     "claude": ServicePricing(per_1k_input_tokens=0.003, per_1k_output_tokens=0.015),
+    # Free-tier providers. Priced at zero deliberately rather than left to the
+    # default, so a missing entry stays distinguishable from a genuinely free
+    # call when reading the usage report.
+    "whisper-large-v3-turbo": ServicePricing(),
+    "llama-3.3-70b-versatile": ServicePricing(),
+    "gemini-3.1-flash-lite": ServicePricing(),
 }
 DEFAULT_PRICING = ServicePricing()
 

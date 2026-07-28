@@ -87,7 +87,7 @@ class TestMathematicsDomain:
             # Verify visual context was included
             call_messages = mock_create.call_args.kwargs["messages"]
             visual_context_found = any(
-                "Visual context analysis" in msg.get("content", "")
+                visual_analysis in msg.get("content", "")
                 for msg in call_messages
             )
             assert visual_context_found
@@ -663,7 +663,7 @@ class TestVisualAnalysisIntegration:
             # Verify visual analysis included
             call_messages = mock_create.call_args.kwargs["messages"]
             visual_found = any(
-                "Visual context analysis" in msg.get("content", "") and
+                visual_analysis in msg.get("content", "") and
                 "Mathematical expressions" in msg.get("content", "")
                 for msg in call_messages
             )
@@ -755,7 +755,7 @@ class TestVisualAnalysisIntegration:
             # Verify visual context was used
             call_messages = mock_create.call_args.kwargs["messages"]
             visual_found = any(
-                "Visual context" in msg.get("content", "")
+                visual_analysis in msg.get("content", "")
                 for msg in call_messages
             )
             assert visual_found
