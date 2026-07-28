@@ -10,6 +10,10 @@ export enum AudioInputMode {
   CONTINUOUS = 'continuous',
 }
 
+/** How often the input level is sampled while recording, in milliseconds */
+const VAD_CHECK_INTERVAL_MS = 100;
+
+
 export enum MicrophoneState {
   INACTIVE = 'inactive',
   ACTIVATING = 'activating',
@@ -30,9 +34,45 @@ export interface AudioInputConfig {
   channels?: number;
   
   /**
-   * Voice Activity Detection threshold in dBFS (default: -40)
+   * Absolute floor for voice detection in dBFS (default: -40).
+   *
+   * Speech also has to clear the room, see `speechMarginDb`; this is only the
+   * quietest level that can ever count as speech.
    */
   vadThreshold?: number;
+
+  /**
+   * How far above the room's own noise speech has to be, in dB (default: 12).
+   *
+   * A fixed threshold assumes a quiet room. In a real one — a fan, traffic, a
+   * café — the level never drops back under it, so the recording never ends
+   * and nothing is ever sent. Measuring against the room instead of against a
+   * constant is what makes the microphone work anywhere.
+   */
+  speechMarginDb?: number;
+
+  /**
+   * How far the level has to fall back below the speech threshold before the
+   * utterance is treated as over, in dB (default: 3).
+   *
+   * Without this gap the decision flickers on every syllable boundary.
+   */
+  releaseMarginDb?: number;
+
+  /**
+   * How much recent audio the room is measured over, in milliseconds
+   * (default: 4000). Its quietest moment is taken as the room.
+   */
+  noiseWindowMs?: number;
+
+  /**
+   * How long a single uninterrupted stretch of speech can run before the turn
+   * is sent regardless, in milliseconds (default: 20000).
+   *
+   * The last line of defence against a room whose noise never dips: better a
+   * turn cut long than a microphone that never hands anything over.
+   */
+  endpointFailsafeMs?: number;
   
   /**
    * Silence timeout in milliseconds before processing (default: 1500ms)
@@ -64,6 +104,26 @@ export interface AudioInputConfig {
   maxRecordingDuration?: number;
 
   /**
+   * How long the level has to stay above the threshold before it counts as
+   * speech, in milliseconds (default: 200).
+   *
+   * A single loud frame is a door, a cough or the tutor's own voice leaking
+   * through the speakers. Requiring a couple of consecutive frames is what
+   * keeps an always-open microphone from answering the room.
+   */
+  speechConfirmMs?: number;
+
+  /**
+   * Encoder slices kept while waiting for speech (default: 2).
+   *
+   * With the microphone always open the recorder would otherwise buffer the
+   * whole silent wait. Keeping the last couple of slices bounds the memory and
+   * still preserves the moment just before the user started talking, which is
+   * where the first syllable lives.
+   */
+  preRollSlices?: number;
+
+  /**
    * Initial mode (default: push-to-talk)
    */
   mode?: AudioInputMode;
@@ -89,8 +149,26 @@ export interface AudioInputEvents {
    * This is the blob to send for transcription.
    */
   onUtterance?: (utterance: Blob, durationMs: number) => void;
+  /**
+   * Fired once per recording, the moment the level has stayed above the
+   * threshold long enough to count as speech.
+   *
+   * This is the barge-in signal: the user started talking, so whatever the
+   * tutor is saying should stop immediately.
+   */
+  onSpeechStart?: () => void;
+  /**
+   * Fired on every VAD check with the current level in dBFS and whether it is
+   * currently being treated as speech. Drives level meters.
+   */
+  onLevel?: (db: number, isSpeech: boolean) => void;
   onSilenceDetected?: () => void;
   onMaxDurationReached?: () => void;
+  /**
+   * The microphone was closed after `continuousTimeout` without a word
+   * (Requirement 1.8). Someone walked away from an open microphone.
+   */
+  onContinuousTimeout?: () => void;
   onError?: (error: AudioInputError) => void;
   onPermissionDenied?: () => void;
 }
@@ -152,22 +230,70 @@ export class AudioInputHandler {
   private recordingMimeType: string = '';
   private maxDurationTimer: NodeJS.Timeout | null = null;
 
+  /**
+   * True between `startContinuous` and `stopContinuous`: the microphone is
+   * open and the recorder re-arms itself after every utterance.
+   *
+   * Kept separate from `currentMode` so that callers driving the recorder by
+   * hand keep the original one-recording-per-call behaviour.
+   */
+  private continuousActive: boolean = false;
+
+  /** Whether the current recording has contained speech yet */
+  private speechDetected: boolean = false;
+
+  /** Consecutive VAD checks above the threshold, for speech confirmation */
+  private aboveThresholdChecks: number = 0;
+
+  /**
+   * Running estimate of how loud the room is when nobody is talking.
+   *
+   * Only frames that are not already speech feed into it, so a long sentence
+   * cannot drag the estimate up behind itself.
+   */
+  private noiseFloorDb: number = -70;
+
+  /** Ring buffer of recent levels; its minimum is the room */
+  private recentLevels: number[] = [];
+  private recentLevelsIndex: number = 0;
+  private recentLevelsFilled: number = 0;
+
+  private traceCounter: number = 0;
+
+  /**
+   * Closes an open microphone nobody has spoken into for a long time.
+   *
+   * Reset by every utterance rather than by every recording: with the
+   * microphone always open the recorder restarts constantly, so anything tied
+   * to a single recording would never expire.
+   */
+  private idleTimer: NodeJS.Timeout | null = null;
+
   constructor(config: AudioInputConfig = {}, events: AudioInputEvents = {}) {
     this.config = {
       sampleRate: config.sampleRate || 16000,
       channels: config.channels || 1,
       vadThreshold: config.vadThreshold || -40,
+      speechMarginDb: config.speechMarginDb ?? 12,
+      releaseMarginDb: config.releaseMarginDb ?? 3,
+      noiseWindowMs: config.noiseWindowMs ?? 4000,
+      endpointFailsafeMs: config.endpointFailsafeMs ?? 20000,
       silenceTimeout: config.silenceTimeout || 1500,
       chunkInterval: config.chunkInterval || 500,
       continuousTimeout: config.continuousTimeout || 60 * 60 * 1000, // 60 minutes
       audioBitsPerSecond: config.audioBitsPerSecond || 32000,
       maxRecordingDuration: config.maxRecordingDuration || 120000, // 120s
+      speechConfirmMs: config.speechConfirmMs ?? 200,
+      preRollSlices: config.preRollSlices ?? 2,
       mode: config.mode || AudioInputMode.PUSH_TO_TALK,
       debug: config.debug || false,
     };
     this.events = events;
     this.currentMode = this.config.mode;
-    
+    this.recentLevels = new Array(
+      Math.max(1, Math.round(this.config.noiseWindowMs / VAD_CHECK_INTERVAL_MS))
+    ).fill(0);
+
     this.log('AudioInputHandler initialized', { config: this.config });
   }
 
@@ -280,11 +406,19 @@ export class AudioInputHandler {
 
       this.audioChunks = [];
       this.recordingStartedAt = Date.now();
+      this.speechDetected = false;
+      this.aboveThresholdChecks = 0;
 
       // Handle data available event
       this.mediaRecorder.ondataavailable = (event: BlobEvent) => {
         if (event.data.size > 0) {
           this.audioChunks.push(event.data);
+
+          // An open microphone waits through arbitrarily long silences, so
+          // until speech arrives only a short pre-roll is worth keeping
+          if (this.continuousActive && !this.speechDetected) {
+            this.trimToPreRoll();
+          }
 
           // Slices are for local UI only - they are not independently decodable
           if (this.events.onAudioChunk) {
@@ -298,26 +432,27 @@ export class AudioInputHandler {
         this.log('MediaRecorder stopped');
         this.updateState(MicrophoneState.PROCESSING);
         this.emitUtterance();
+        this.rearmIfContinuous();
       };
 
       // Start recording with time slices for chunking
       this.mediaRecorder.start(this.config.chunkInterval);
       this.isRecording = true;
 
-      // Stop by ourselves at the maximum utterance length (Requirement 1.5)
-      this.maxDurationTimer = setTimeout(() => {
-        this.log('Maximum recording duration reached');
-        if (this.events.onMaxDurationReached) {
-          this.events.onMaxDurationReached();
-        }
-        this.stopRecording();
-      }, this.config.maxRecordingDuration);
-      
+      // Stop by ourselves at the maximum utterance length (Requirement 1.5).
+      // With the microphone always open the clock starts at the first word
+      // instead, otherwise the cap would expire during a long silence.
+      if (!this.continuousActive) {
+        this.startMaxDurationTimer();
+      }
+
       // Start VAD monitoring
       this.startVAD();
       
-      // Set continuous mode timeout if in continuous mode
-      if (this.currentMode === AudioInputMode.CONTINUOUS) {
+      // Set continuous mode timeout if in continuous mode. An always-open
+      // microphone measures the same timeout across recordings instead, since
+      // this one would be cancelled by every re-arm.
+      if (this.currentMode === AudioInputMode.CONTINUOUS && !this.continuousActive) {
         this.continuousTimer = setTimeout(() => {
           this.log('Continuous mode timeout reached');
           this.stopRecording();
@@ -366,6 +501,76 @@ export class AudioInputHandler {
   }
 
   /**
+   * Open the microphone and keep it open.
+   *
+   * The recorder re-arms itself after every utterance, so the user talks
+   * whenever they want instead of holding a button: speech is cut out of the
+   * stream on silence and handed over, and the microphone goes straight back
+   * to listening. Recordings that never contained speech are dropped.
+   */
+  async startContinuous(): Promise<void> {
+    this.log('Opening the microphone');
+
+    this.continuousActive = true;
+    this.currentMode = AudioInputMode.CONTINUOUS;
+
+    try {
+      await this.startRecording();
+    } catch (error) {
+      this.continuousActive = false;
+      throw error;
+    }
+
+    this.armIdleTimeout();
+  }
+
+  /**
+   * Close the microphone. Anything recorded so far is discarded rather than
+   * sent: the user muted mid-sentence because they did not want it heard.
+   */
+  stopContinuous(): void {
+    this.log('Closing the microphone');
+
+    this.continuousActive = false;
+    this.speechDetected = false;
+    this.audioChunks = [];
+    this.clearIdleTimeout();
+    this.stopRecording();
+
+    // The room is measured again next time the microphone opens: it may be a
+    // different room by then, or the same one with the window now open.
+    this.recentLevelsFilled = 0;
+    this.recentLevelsIndex = 0;
+  }
+
+  /** Whether the microphone is currently held open */
+  isContinuousActive(): boolean {
+    return this.continuousActive;
+  }
+
+  /**
+   * Raise or lower the level speech has to clear, in dBFS.
+   *
+   * The caller raises it while the tutor is speaking: echo cancellation
+   * removes most of the reply from the microphone, but not all of it, and a
+   * leaked word must not be mistaken for the user interrupting.
+   */
+  setVadThreshold(thresholdDb: number): void {
+    this.config.vadThreshold = thresholdDb;
+    this.log('VAD threshold changed', { thresholdDb });
+  }
+
+  /** Most recent measured input level in dBFS */
+  getAudioLevel(): number {
+    return this.lastAudioLevel;
+  }
+
+  /** Current estimate of the room's own noise, in dBFS */
+  getNoiseFloor(): number {
+    return this.noiseFloorDb;
+  }
+
+  /**
    * Switch between push-to-talk and continuous modes
    * Requirements: 11.14, 11.15, 11.16
    */
@@ -406,7 +611,9 @@ export class AudioInputHandler {
    */
   dispose(): void {
     this.log('Disposing audio input handler');
-    
+
+    this.continuousActive = false;
+    this.clearIdleTimeout();
     this.stopRecording();
     this.clearTimers();
     
@@ -441,37 +648,237 @@ export class AudioInputHandler {
    */
   private startVAD(): void {
     if (!this.analyser) return;
-    
+
     this.log('Starting VAD monitoring', { threshold: this.config.vadThreshold });
-    
-    const bufferLength = this.analyser.frequencyBinCount;
-    const dataArray = new Uint8Array(bufferLength);
-    
+
+    const samples = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
+
     // Check audio level periodically
     this.vadCheckInterval = setInterval(() => {
       if (!this.analyser) return;
-      
-      this.analyser.getByteFrequencyData(dataArray);
-      
-      // Calculate RMS (Root Mean Square) and convert to dBFS
-      let sum = 0;
-      for (let i = 0; i < bufferLength; i++) {
-        const normalized = dataArray[i] / 255; // Normalize to 0-1
-        sum += normalized * normalized;
-      }
-      const rms = Math.sqrt(sum / bufferLength);
-      const db = 20 * Math.log10(rms + 1e-10); // Add small value to avoid log(0)
-      
+
+      const db = this.measureLevel(samples);
       this.lastAudioLevel = db;
-      
-      // Check if below threshold (silence detected)
-      if (db < this.config.vadThreshold) {
+
+      // Every frame describes the room, including loud ones. An estimate that
+      // only learns from frames it has already judged to be silence can never
+      // recover from judging wrongly: the level stays "speech", the estimate
+      // stays frozen, and the turn never ends. This one cannot get stuck.
+      this.rememberLevel(db);
+
+      const speechThreshold = this.speechThresholdDb();
+      const isSpeech = this.speechDetected
+        ? db >= speechThreshold - this.config.releaseMarginDb
+        : db >= speechThreshold;
+
+      if (!isSpeech) {
+        this.aboveThresholdChecks = 0;
         this.handleSilence();
       } else {
+        this.aboveThresholdChecks++;
+        this.confirmSpeech();
+
         // Reset silence timer if audio detected
         this.resetSilenceTimer();
+        this.enforceEndpointFailsafe();
       }
-    }, 100); // Check every 100ms
+
+      this.traceLevel(db, speechThreshold, isSpeech);
+
+      if (this.events.onLevel) {
+        this.events.onLevel(db, isSpeech);
+      }
+    }, VAD_CHECK_INTERVAL_MS);
+  }
+
+  /**
+   * Loudness of the last few milliseconds, in dBFS.
+   *
+   * Read from the waveform rather than the spectrum on purpose. The frequency
+   * data is smoothed over time by the analyser and squashed onto its own
+   * decibel range, which flattens exactly the short dips between words that
+   * tell you a sentence has ended. This is plain RMS amplitude: silence is
+   * around -70, a voice is around -20.
+   */
+  private measureLevel(samples: Uint8Array<ArrayBuffer>): number {
+    this.analyser!.getByteTimeDomainData(samples);
+
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const centered = (samples[i] - 128) / 128;
+      sum += centered * centered;
+    }
+
+    const rms = Math.sqrt(sum / samples.length);
+    return 20 * Math.log10(rms + 1e-10);
+  }
+
+  /**
+   * Keep the last few seconds of levels, so the quietest recent moment can
+   * stand in for the room.
+   *
+   * Even mid-sentence there are gaps — between words, at every stop consonant,
+   * every time the speaker draws breath — and the quietest of them is the room
+   * itself. That makes the estimate self-correcting: however wrong it is now,
+   * one window from now it is right again.
+   */
+  private rememberLevel(db: number): void {
+    this.recentLevels[this.recentLevelsIndex] = db;
+    this.recentLevelsIndex = (this.recentLevelsIndex + 1) % this.recentLevels.length;
+
+    if (this.recentLevelsFilled < this.recentLevels.length) {
+      this.recentLevelsFilled++;
+    }
+
+    let quietest = Infinity;
+    for (let i = 0; i < this.recentLevelsFilled; i++) {
+      if (this.recentLevels[i] < quietest) quietest = this.recentLevels[i];
+    }
+
+    this.noiseFloorDb = quietest;
+  }
+
+  /**
+   * Send the turn anyway when the level never comes back down.
+   *
+   * Endpointing can be defeated — a television behind you, a fan that ramps
+   * up, a microphone with automatic gain fighting the room. Waiting forever
+   * for a silence that is not coming is the worst possible answer, so past
+   * this point the turn goes out as it is.
+   */
+  private enforceEndpointFailsafe(): void {
+    if (!this.continuousActive || !this.speechDetected) return;
+
+    const spokenFor = Date.now() - this.recordingStartedAt;
+    if (spokenFor < this.config.endpointFailsafeMs) return;
+
+    this.log('No silence found, sending the turn anyway', { spokenFor });
+    this.stopRecording();
+  }
+
+  /** Periodic one-liner so a stuck microphone can be diagnosed from the console */
+  private traceLevel(db: number, threshold: number, isSpeech: boolean): void {
+    if (!this.config.debug) return;
+
+    this.traceCounter++;
+    if (this.traceCounter % 10 !== 0) return;
+
+    this.log(
+      `level ${db.toFixed(1)} dB | room ${this.noiseFloorDb.toFixed(1)} | ` +
+        `bar ${threshold.toFixed(1)} | ${isSpeech ? 'VOICE' : 'quiet'}`
+    );
+  }
+
+  /**
+   * The level speech has to reach right now.
+   *
+   * Never below the configured absolute floor, so a silent room does not make
+   * the microphone hair-trigger, and never below the room itself plus a
+   * margin, so a noisy one does not hold the recording open forever.
+   */
+  private speechThresholdDb(): number {
+    return Math.max(
+      this.config.vadThreshold,
+      this.noiseFloorDb + this.config.speechMarginDb
+    );
+  }
+
+
+  /**
+   * Promote a run of loud frames to "the user is talking".
+   *
+   * Announced once per recording so the caller can stop the tutor mid-sentence
+   * the moment it happens.
+   */
+  private confirmSpeech(): void {
+    if (this.speechDetected) return;
+
+    const sustainedMs = this.aboveThresholdChecks * VAD_CHECK_INTERVAL_MS;
+    if (sustainedMs < this.config.speechConfirmMs) return;
+
+    this.speechDetected = true;
+    this.log('Speech detected', { level: this.lastAudioLevel });
+
+    // The length cap measures the utterance, not the silence before it
+    if (this.continuousActive) {
+      this.recordingStartedAt = Date.now();
+      this.startMaxDurationTimer();
+      this.armIdleTimeout();
+    }
+
+    if (this.events.onSpeechStart) {
+      this.events.onSpeechStart();
+    }
+  }
+
+  /**
+   * Drop everything but the last few slices while waiting for speech.
+   *
+   * The first slice carries the container header, so it is always kept:
+   * without it the survivors cannot be decoded.
+   */
+  private trimToPreRoll(): void {
+    const keep = Math.max(1, this.config.preRollSlices);
+
+    // header + the most recent `keep` slices
+    while (this.audioChunks.length > keep + 1) {
+      this.audioChunks.splice(1, 1);
+    }
+  }
+
+  /** Requirement 1.8: an open microphone does not stay open forever */
+  private armIdleTimeout(): void {
+    this.clearIdleTimeout();
+
+    this.idleTimer = setTimeout(() => {
+      this.log('No speech for the whole continuous timeout, closing');
+      this.stopContinuous();
+
+      if (this.events.onContinuousTimeout) {
+        this.events.onContinuousTimeout();
+      }
+    }, this.config.continuousTimeout);
+  }
+
+  private clearIdleTimeout(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private startMaxDurationTimer(): void {
+    if (this.maxDurationTimer) {
+      clearTimeout(this.maxDurationTimer);
+    }
+
+    this.maxDurationTimer = setTimeout(() => {
+      this.log('Maximum recording duration reached');
+      if (this.events.onMaxDurationReached) {
+        this.events.onMaxDurationReached();
+      }
+      this.stopRecording();
+    }, this.config.maxRecordingDuration);
+  }
+
+  /**
+   * Put the microphone back to listening after an utterance was handed over.
+   *
+   * Deferred by a tick because this runs inside the recorder's own `onstop`,
+   * where starting a new recorder on the same stream is not yet safe.
+   */
+  private rearmIfContinuous(): void {
+    if (!this.continuousActive) return;
+
+    // `isRecording` is only checked on the deferred pass: this runs from
+    // inside `stopRecording`, which has not cleared the flag yet.
+    setTimeout(() => {
+      if (!this.continuousActive || this.isRecording) return;
+
+      this.startRecording().catch((error) => {
+        this.log('Failed to re-open the microphone', error, 'error');
+      });
+    }, 0);
   }
 
   /**
@@ -500,13 +907,17 @@ export class AudioInputHandler {
       
       this.silenceTimer = setTimeout(() => {
         this.log('Silence timeout reached');
-        
+
         if (this.events.onSilenceDetected) {
           this.events.onSilenceDetected();
         }
-        
-        // Stop recording and process audio
-        this.stopRecording();
+
+        // An open microphone spends most of its time in silence. Cutting the
+        // recording there would ship a turn nobody spoke, so it is only cut
+        // once the recording has something in it.
+        if (this.speechDetected || !this.continuousActive) {
+          this.stopRecording();
+        }
       }, this.config.silenceTimeout);
     }
   }
@@ -565,6 +976,15 @@ export class AudioInputHandler {
 
     if (this.audioChunks.length === 0) {
       this.log('No audio captured, nothing to send', null, 'warn');
+      this.updateState(MicrophoneState.INACTIVE);
+      return;
+    }
+
+    // Silence that was never interrupted by a voice: the microphone was simply
+    // left open. Transcribing it would answer a question nobody asked.
+    if (this.continuousActive && !this.speechDetected) {
+      this.log('No speech in this recording, discarding');
+      this.audioChunks = [];
       this.updateState(MicrophoneState.INACTIVE);
       return;
     }

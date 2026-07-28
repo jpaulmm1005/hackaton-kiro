@@ -387,7 +387,7 @@ class AudioProcessor:
                     "payload": {
                         "module": "audio_processor",
                         "error_type": "audio_too_short",
-                        "message": "Audio too short. Please speak for at least 0.5 seconds."
+                        "message": "El audio es muy corto. Habla por lo menos 0.5 segundos."
                     }
                 })
                 return None
@@ -398,7 +398,7 @@ class AudioProcessor:
                 await websocket.send_json({
                     "type": MessageType.INFO,
                     "payload": {
-                        "message": f"Audio truncated to {self.MAX_DURATION_SECONDS} seconds."
+                        "message": f"Recortamos el audio a {self.MAX_DURATION_SECONDS} segundos."
                     }
                 })
                 # Note: truncated_data is set in the except block above
@@ -428,7 +428,7 @@ class AudioProcessor:
                     "payload": {
                         "module": "audio_processor",
                         "error_type": "transcription_failed",
-                        "message": "Transcription failed. Please try again."
+                        "message": "No pudimos transcribir lo que dijiste. Inténtalo de nuevo."
                     }
                 })
                 return None
@@ -441,7 +441,7 @@ class AudioProcessor:
                 "payload": {
                     "module": "audio_processor",
                     "error_type": "invalid_audio_format",
-                    "message": "Invalid audio format. Please ensure audio is in a supported format."
+                    "message": "El formato de audio no es compatible."
                 }
             })
             return None
@@ -454,7 +454,7 @@ class AudioProcessor:
                 "payload": {
                     "module": "audio_processor",
                     "error_type": "processing_error",
-                    "message": f"Audio processing failed: {str(e)}"
+                    "message": "No pudimos procesar el audio. Inténtalo de nuevo."
                 }
             })
             return None

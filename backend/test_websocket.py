@@ -41,7 +41,7 @@ def test_websocket_connection_valid_session(client):
         # Should receive acknowledgment
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "Session started" in response["payload"]["message"]
+        assert "Sesión iniciada" in response["payload"]["message"]
 
 
 def test_websocket_connection_empty_session(client):
@@ -76,7 +76,7 @@ def test_websocket_control_message_change_domain(client):
         # Should receive confirmation
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "Domain changed" in response["payload"]["message"]
+        assert "Cambiamos a" in response["payload"]["message"]
         assert response["payload"]["teaching_domain"] == "mathematics"
 
 
@@ -96,7 +96,33 @@ def test_websocket_control_message_reset(client):
         # Should receive confirmation
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "Session reset" in response["payload"]["message"]
+        assert "Sesión reiniciada" in response["payload"]["message"]
+
+
+def test_stopping_a_screen_share_forgets_what_was_on_it(client):
+    """
+    A capture outlives the sharing session it came from, and the tutor kept
+    answering about a screen the user had already closed — which reads as it
+    inventing things. Requirement 13.4 (images are not kept around).
+    """
+    session_id = "test-session-share-stop"
+
+    with client.websocket_connect(f"/ws/{session_id}") as websocket:
+        websocket.send_json({
+            "type": MessageType.CONTROL,
+            "payload": {"action": "set_screen_sharing", "params": {"sharing": True}}
+        })
+        assert websocket.receive_json()["payload"]["screen_sharing"] is True
+
+        websocket.send_json({
+            "type": MessageType.CONTROL,
+            "payload": {"action": "set_screen_sharing", "params": {"sharing": False}}
+        })
+        response = websocket.receive_json()
+
+        assert response["type"] == MessageType.INFO
+        assert response["payload"]["screen_sharing"] is False
+        assert "ya no ve tu pantalla" in response["payload"]["message"]
 
 
 def test_websocket_audio_chunk(client):
@@ -155,7 +181,7 @@ def test_websocket_image_capture(client):
 
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "Processing image" in response["payload"]["message"]
+        assert "Procesando la imagen" in response["payload"]["message"]
 
         # The undecodable payload is then reported as an error
         error = websocket.receive_json()
@@ -206,7 +232,7 @@ def test_websocket_mute_unmute(client):
         
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "muted" in response["payload"]["message"]
+        assert "silenciado" in response["payload"]["message"]
         
         # Send unmute
         websocket.send_json({
@@ -216,7 +242,7 @@ def test_websocket_mute_unmute(client):
         
         response = websocket.receive_json()
         assert response["type"] == MessageType.INFO
-        assert "unmuted" in response["payload"]["message"]
+        assert "activado" in response["payload"]["message"]
 
 
 def test_websocket_invalid_domain(client):

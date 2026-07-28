@@ -375,15 +375,26 @@ Format your response as JSON with the following structure:
   "description": "overall description"
 }"""
             else:
-                analysis_prompt = """Analyze this image and provide a structured analysis:
+                # Somebody is going to be talked through this screen without
+                # ever seeing it themselves, so cataloguing what is present is
+                # not enough: the tutor needs to be able to say "the orange
+                # button at the bottom of the left sidebar". Asked only for a
+                # description, it invented locations instead — it sent people
+                # to the top right for a button that was at the bottom left.
+                analysis_prompt = """You are the eyes of a tutor who is talking someone through this screen over a voice call. The tutor cannot see the image. Everything it knows comes from you.
 
 1. Identify content types present (choose from: text, diagram, design_element, code, image, screenshot)
-2. Extract any readable text content
-3. Describe the overall content and context
+2. Name the application or website and which screen of it this is
+3. List the things the user can click or type into. For each one, give its exact visible label and where it sits, in plain words a person could follow: "left sidebar, near the bottom", "top right of the window", "below the message box". Only list what you can actually see.
+4. Say what state the screen is in: what is selected, open, empty, or in focus
+5. Extract any readable text content
 
 Format your response as JSON with the following structure:
 {
   "content_types": ["list", "of", "types"],
+  "application": "what app or site this is, and which screen",
+  "interactive_elements": ["exact label — where it is", "exact label — where it is"],
+  "screen_state": "what is currently selected, open or focused",
   "extracted_text": "any visible text",
   "description": "overall description"
 }"""
@@ -461,6 +472,9 @@ Format your response as JSON with the following structure:
                 mathematical_expressions = analysis_data.get("mathematical_expressions", [])
                 extracted_text = analysis_data.get("extracted_text", "")
                 description = analysis_data.get("description", "")
+                application = analysis_data.get("application", "")
+                interactive_elements = analysis_data.get("interactive_elements", []) or []
+                screen_state = analysis_data.get("screen_state", "")
             except json.JSONDecodeError:
                 # Fallback: treat entire response as description
                 self.logger.warning("Could not parse JSON from GPT-4V response, using raw text")
@@ -468,6 +482,9 @@ Format your response as JSON with the following structure:
                 mathematical_expressions = []
                 extracted_text = ""
                 description = analysis_text
+                application = ""
+                interactive_elements = []
+                screen_state = ""
             
             # Create VisualAnalysis object
             visual_analysis = VisualAnalysis(
@@ -478,9 +495,17 @@ Format your response as JSON with the following structure:
                 design_elements=None  # Not used for mathematics domain
             )
             
-            # Create full analysis text for session storage
+            # Create full analysis text for session storage. The elements and
+            # their positions come first: they are what the tutor needs to say
+            # "click the orange button at the bottom of the sidebar" instead of
+            # guessing where a button might be.
+            element_lines = "\n".join(f"- {element}" for element in interactive_elements)
             full_analysis = f"""Visual Analysis ({domain}):
 Content Types: {', '.join(content_types)}
+{f'Application: {application}' if application else ''}
+{f'''What the user can click or type into:
+{element_lines}''' if element_lines else ''}
+{f'Current state: {screen_state}' if screen_state else ''}
 {f'Mathematical Expressions: {", ".join(mathematical_expressions)}' if mathematical_expressions else ''}
 {f'Extracted Text: {extracted_text}' if extracted_text else ''}
 Description: {description}"""

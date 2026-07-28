@@ -1,13 +1,17 @@
-# Render blueprint for the Multimodal AI Tutor backend
-# Deploy with: render blueprint launch (or connect the repo in the dashboard)
+# Render blueprint for the Vera backend
+# Deploy by connecting the repository in the Render dashboard and pointing it
+# at this file.
 #
 # Requirements: 14.2, 14.3 (deployment + health monitoring), 5.7, 5.8 (Redis)
 
 services:
   - type: web
-    name: ai-tutor-backend
+    name: vera-backend
     runtime: python
-    plan: starter
+    # The free plan sleeps after 15 minutes of inactivity and takes about a
+    # minute to wake. Wake it with a request to /health before demonstrating,
+    # or move to `starter` to keep it warm.
+    plan: free
     region: oregon
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -33,24 +37,24 @@ services:
       # in the Vercel project
       - key: ACCESS_TOKEN
         sync: false
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: ai-tutor-redis
-          property: connectionString
+      # The deployed frontend, or the browser blocks every call
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: SESSION_TTL_MINUTES
         value: "30"
       - key: DAILY_COST_LIMIT
         value: "5.0"
       - key: COST_WARNING_THRESHOLD
         value: "4.5"
-      - key: ALLOWED_ORIGINS
-        value: "https://ai-tutor.vercel.app"
 
-  # Task 17.3: 256MB instance with LRU eviction
-  - type: redis
-    name: ai-tutor-redis
-    plan: starter
-    region: oregon
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList: []  # only reachable from inside the Render private network
+# No Redis instance on purpose.
+#
+# Without REDIS_URL the backend keeps sessions in the process it is running in
+# (see InMemoryBackend in redis_client.py). A conversation behaves identically;
+# what is lost is persistence across a restart and sharing across instances,
+# neither of which a single free web service has anyway. /health reports
+# "degraded" and "redis": "in-memory-fallback" in this configuration, which is
+# expected rather than a fault.
+#
+# To add it later: create a Key Value instance in Render and set REDIS_URL on
+# the web service to its internal connection string.

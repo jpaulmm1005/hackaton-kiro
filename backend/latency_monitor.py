@@ -37,7 +37,7 @@ class LatencyWatchdog:
         module: str,
         progress_after: float,
         timeout_after: float = DEFAULT_TIMEOUT_SECONDS,
-        progress_message: str = "Processing...",
+        progress_message: str = "Procesando…",
         progress_status: str = "thinking",
         session_id: Optional[str] = None,
     ):
@@ -136,6 +136,6 @@ class LatencyWatchdog:
             "payload": {
                 "module": self.module,
                 "error_type": "response_timeout",
-                "message": "This is taking longer than expected. Please try again.",
+                "message": "Esto está tardando más de lo normal. Inténtalo de nuevo.",
             },
         })

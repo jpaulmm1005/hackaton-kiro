@@ -1,131 +1,94 @@
-# Deployment Guide
+# Deploying Vera
 
-Frontend on Vercel, backend on Render, Redis as a managed instance.
-Covers tasks 17.1, 17.2 and 17.3.
+Frontend on Vercel, backend on Render, both on free plans.
 
-## 1. Redis (task 17.3)
+Deploy in this order — each step needs a URL the previous one produces.
 
-Two options, both configured the same way from the backend's point of view.
+## 1. Frontend on Vercel, first pass
 
-### Option A — Render Redis (recommended)
-
-`backend/render.yaml` already declares it:
-
-```yaml
-- type: redis
-  name: ai-tutor-redis
-  plan: starter
-  maxmemoryPolicy: allkeys-lru
-```
-
-`REDIS_URL` is injected into the web service automatically, and the instance is
-only reachable from inside Render's private network (`ipAllowList: []`).
-
-### Option B — Redis Cloud
-
-1. Create a free database at <https://redis.com/try-free/> with **256 MB** memory.
-2. Under *Configuration → Data eviction policy*, choose **allkeys-lru**.
-   Session keys already carry a 30-minute TTL, so LRU only matters if the
-   instance fills up.
-3. Copy the connection string into the backend's `REDIS_URL`, and the password
-   into `REDIS_PASSWORD` if the URL does not already include it.
-
-Verify with:
-
-```bash
-redis-cli -u "$REDIS_URL" ping
-```
-
-## 2. Backend on Render (task 17.2)
-
-The blueprint lives at `backend/render.yaml`.
-
-```bash
-render blueprint launch
-```
-
-Or connect the repository in the Render dashboard and point it at that file.
-
-Set these secrets in the dashboard (they are marked `sync: false`, so they are
-never committed):
-
-| Variable | Where to get it |
-| --- | --- |
-| `GROQ_API_KEY` | <https://console.groq.com/keys> |
-| `GEMINI_API_KEY` | <https://aistudio.google.com/apikey> |
-| `ELEVENLABS_API_KEY` | <https://elevenlabs.io/app/settings/api-keys> |
-| `ANTHROPIC_API_KEY` | Optional, design domain only: <https://console.anthropic.com/settings/keys> |
-| `ACCESS_TOKEN` | Generate one: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
-
-Also set `ALLOWED_ORIGINS` to the deployed frontend URL, otherwise the browser
-will block the API calls.
-
-**`ACCESS_TOKEN` is not optional in production.** The WebSocket is otherwise
-open to anyone who finds the URL, and every message they send eats the daily
-free-tier quota you need for the demo. The same value goes into the frontend as
-`NEXT_PUBLIC_ACCESS_TOKEN`. It is a shared secret visible in the browser
-bundle, so it deters casual abuse rather than a determined attacker — rotate it
-after a public demo.
-
-**Health checks.** Render polls `/health`, which reports Redis connectivity and
-the rolling 24-hour spend:
-
-```json
-{
-  "status": "healthy",
-  "redis": "connected",
-  "daily_cost_usd": 0.42,
-  "over_budget": false
-}
-```
-
-It returns `"status": "degraded"` when Redis is unreachable. The backend then
-falls back to in-process session storage rather than refusing connections, so a
-Redis outage costs you session persistence and multi-instance sharing instead of
-the whole demonstration. `"redis"` reads `in-memory-fallback` in that state.
-
-**Worker count.** Keep `--workers 1`. WebSocket sessions are held per process,
-so a second worker would split a conversation across processes. Scale with
-instances instead.
-
-## 3. Frontend on Vercel (task 17.1)
-
-`frontend/vercel.json` sets the build, the region and the security headers,
-including a `Permissions-Policy` that keeps microphone and screen capture
-available to the app itself while denying camera and geolocation.
+The backend does not exist yet, so the app will load and report *Sin conexión*.
+That is fine: what this step is for is the URL.
 
 ```bash
 cd frontend
 vercel --prod
 ```
 
-Set these environment variables in the Vercel project:
+Keep the URL it prints. It is what the backend will be told to trust.
+
+## 2. Backend on Render
+
+The blueprint is at `backend/render.yaml`: a single free web service, no Redis.
+
+1. In the Render dashboard, **New → Blueprint**, connect
+   `github.com/jpaulmm1005/hackaton-kiro`, and select `backend/render.yaml`.
+2. Set these, all marked `sync: false` so they are never committed:
+
+| Variable | Where to get it |
+| --- | --- |
+| `GROQ_API_KEY` | <https://console.groq.com/keys> |
+| `GEMINI_API_KEY` | <https://aistudio.google.com/apikey> |
+| `ELEVENLABS_API_KEY` | <https://elevenlabs.io/app/settings/api-keys> |
+| `ANTHROPIC_API_KEY` | Optional, design domain only |
+| `ACCESS_TOKEN` | Generate one: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `ALLOWED_ORIGINS` | The Vercel URL from step 1 |
+
+**`ACCESS_TOKEN` is not optional in production.** The WebSocket is otherwise open
+to anyone who finds the URL, and every message they send eats the free-tier quota
+the demo depends on. The same value goes into Vercel as
+`NEXT_PUBLIC_ACCESS_TOKEN`. It is a shared secret visible in the browser bundle,
+so it deters casual abuse rather than a determined attacker — rotate it after a
+public demo.
+
+**The free plan sleeps.** After 15 minutes without traffic the service is spun
+down and the next request takes about a minute while it wakes. Before showing
+this to anyone, wake it and wait for the answer:
+
+```bash
+curl https://vera-backend.onrender.com/health
+```
+
+**No Redis, on purpose.** Without `REDIS_URL` the backend keeps sessions in
+process (`InMemoryBackend` in `redis_client.py`). Conversations behave the same;
+what is lost is persistence across a restart. `/health` therefore reports
+`"status": "degraded"` and `"redis": "in-memory-fallback"` — that is the expected
+reading for this configuration, not a fault.
+
+**Keep `--workers 1`.** WebSocket sessions are held per process, so a second
+worker would split a conversation across two of them.
+
+## 3. Frontend on Vercel, second pass
+
+Set these in the Vercel project (Settings → Environment Variables), then redeploy:
 
 | Variable | Value |
 | --- | --- |
-| `NEXT_PUBLIC_WS_URL` | `wss://<your-render-service>.onrender.com` |
+| `NEXT_PUBLIC_WS_URL` | `wss://vera-backend.onrender.com` |
 | `NEXT_PUBLIC_ACCESS_TOKEN` | The same value as `ACCESS_TOKEN` on Render |
 
 Note the `wss://` scheme: a page served over HTTPS cannot open a `ws://` socket.
 
-The app lives at `/tutor`; `/` redirects there.
-
-Test the production build locally before deploying:
-
 ```bash
 cd frontend
-npm run build
-npm run start
+vercel --prod
 ```
 
-## 4. Post-deploy checklist
+`frontend/vercel.json` pins the region and the security headers, including a
+`Permissions-Policy` that keeps the microphone and screen capture available to
+the app while denying camera and geolocation. The app lives at `/tutor`; `/`
+redirects there.
+
+## 4. Check it
 
 ```bash
-curl https://<your-render-service>.onrender.com/health
+curl https://vera-backend.onrender.com/health
 ```
 
-- [ ] `/health` returns `"status": "healthy"` and `"redis": "connected"`
-- [ ] The frontend loads and shows *Connected* in the header
-- [ ] Push-to-talk produces a spoken answer
-- [ ] "Show This" shows the privacy notice on the first use
+- [ ] `/health` answers, with `"redis": "in-memory-fallback"`
+- [ ] The frontend loads and shows *En vivo* in the header
+- [ ] "Empezar la sesión" opens the microphone, and talking produces a spoken answer
+- [ ] Talking over an answer cuts it off mid-sentence
+- [ ] "Compartir" shows the privacy notice the first time, and a question asked
+      while sharing is answered about what is actually on screen
+- [ ] Stopping the share makes it say it can no longer see the screen
 - [ ] `daily_cost_usd` grows as expected and stays under the limit

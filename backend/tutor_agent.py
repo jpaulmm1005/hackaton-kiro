@@ -63,6 +63,23 @@ GENERAL_PROMPT = """You are an educational AI tutor. Your goal is to help users 
 Keep responses educational, supportive, and focused on helping the user understand the material."""
 
 
+# Appended to every domain prompt, and deliberately overriding the structure
+# each of them asks for.
+#
+# Speech has different rules from prose. A paragraph that reads well takes half
+# a minute to listen to, and by the time it ends the learner has forgotten how
+# it started — they cannot skim it, re-read it, or jump to the part they wanted.
+# The domains above describe how to teach; this describes how to talk.
+SPOKEN_STYLE = """How to answer:
+- You are speaking out loud in a live conversation. Every word is read aloud.
+- Answer in one to three short sentences, around 40 words. Never longer.
+- Lead with the single most useful thing, then stop.
+- Give the next step only. Do not walk through every step unless asked.
+- Never use markdown, headings, bullets or numbered lists. This is audio.
+- Ask a short question back only when you need their answer to continue. Never ask what they want you to look at or help with — they already said.
+- Sound like a person talking, not like a textbook."""
+
+
 class TutorAgentCore:
     """
     Core AI agent for generating educational responses
@@ -83,7 +100,11 @@ class TutorAgentCore:
         # Groq's free tier costs nothing at all, which is what keeps the demo
         # inside the daily budget (Requirement 15.9)
         self.model = settings.tutor_model
-        self.max_tokens = 500  # Cost optimization: limit response length
+        # A spoken turn is a couple of sentences. The prompt is what actually
+        # keeps answers short; this is the ceiling that stops a runaway one
+        # from being read aloud for a minute, and it caps the TTS bill, which
+        # dominates the cost of the session (Requirement 15.9).
+        self.max_tokens = 180
         self.temperature = 0.7  # Balanced creativity and consistency
     
     async def generate_response(
@@ -196,19 +217,38 @@ class TutorAgentCore:
         # turn that carried the image passes one in explicitly, so a spoken
         # follow-up ("can you see it?") reached a text-only model with no trace
         # of the capture — and it answered that it cannot see images.
+        #
+        # The distinction is kept, because a remembered screen and the screen
+        # in front of someone are not the same claim.
+        is_live_capture = visual_analysis is not None
         if not visual_analysis and session.visual_analyses:
             visual_analysis = list(session.visual_analyses.values())[-1]
 
-
         # Add visual context if provided
         if visual_analysis:
+            opening = (
+                "The learner is sharing their screen with you right now. "
+                "This is what is on it:"
+                if is_live_capture
+                else "The learner is sharing their screen. This is what it showed "
+                "a moment ago — it may have changed since, so do not insist on "
+                "details they say are not there:"
+            )
+
             messages.append({
                 "role": "system",
                 "content": (
-                    "The learner shared their screen. This is what it shows, "
-                    f"described for you: {visual_analysis}\n"
-                    "Treat it as something you can see, and answer questions "
-                    "about it directly."
+                    f"{opening}\n\n"
+                    f"{visual_analysis}\n\n"
+                    "This is your eyesight. Treat it as seeing the screen: "
+                    "never say you cannot see it, and never ask what they want "
+                    "you to look at — they already told you what they need.\n"
+                    "When you walk them through something, name the element by "
+                    "its exact label and say where it is, using only what is "
+                    "listed above. Do not guess at a button's position, and do "
+                    "not mention anything that is not in the list: if what they "
+                    "need is not there, say you cannot find it on this screen "
+                    "and ask them to scroll or open the menu you do see."
                 )
             })
             logger.debug(f"Added visual context to conversation for session {session.session_id}")
@@ -245,9 +285,11 @@ class TutorAgentCore:
                 if session.proficiency_level
                 else "intermediate"
             )
-            return prompt_template.format(
-                target_language=target_language,
-                proficiency_level=proficiency_level
+            return self._with_spoken_style(
+                prompt_template.format(
+                    target_language=target_language,
+                    proficiency_level=proficiency_level
+                )
             )
 
         # Every other domain has an English prompt, so the model answers in
@@ -258,9 +300,16 @@ class TutorAgentCore:
             language_name = LANGUAGE_NAMES.get(
                 session.target_language.value, session.target_language.value
             )
-            return f"{prompt_template}\n\nRespond entirely in {language_name}."
+            return self._with_spoken_style(
+                f"{prompt_template}\n\nRespond entirely in {language_name}."
+            )
 
-        return prompt_template
+        return self._with_spoken_style(prompt_template)
+
+    @staticmethod
+    def _with_spoken_style(prompt: str) -> str:
+        """Close every prompt with the rules for talking rather than writing"""
+        return f"{prompt}\n\n{SPOKEN_STYLE}"
 
 
 # Global agent instance

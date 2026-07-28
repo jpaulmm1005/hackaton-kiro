@@ -7,7 +7,12 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime
 
-from tutor_agent import TutorAgentCore, MATHEMATICS_PROMPT, GENERAL_PROMPT
+from tutor_agent import (
+    TutorAgentCore,
+    MATHEMATICS_PROMPT,
+    GENERAL_PROMPT,
+    SPOKEN_STYLE,
+)
 from models import SessionState, ConversationTurn, TeachingDomain, LanguageCode, ProficiencyLevel
 from config import settings
 
@@ -54,7 +59,7 @@ class TestTutorAgentCore:
     def test_initialization(self, tutor_agent):
         """Test TutorAgentCore initializes correctly"""
         assert tutor_agent.model == settings.tutor_model  # free tier, see config
-        assert tutor_agent.max_tokens == 500
+        assert tutor_agent.max_tokens == 180
         assert tutor_agent.temperature == 0.7
         assert TeachingDomain.MATHEMATICS in tutor_agent.domain_prompts
         assert TeachingDomain.GENERAL in tutor_agent.domain_prompts
@@ -121,6 +126,33 @@ class TestTutorAgentCore:
         assert context[-1]["role"] == "system"
         assert visual_analysis in context[-1]["content"]
     
+    def test_a_remembered_screen_is_not_presented_as_the_current_one(self, tutor_agent):
+        """
+        A capture from an earlier turn is a photograph, not a live view. Told
+        it was looking at the screen right now, the tutor argued with users
+        about details that had already changed.
+        """
+        session = SessionState(session_id="visual-session")
+        session.visual_analyses["ref-1"] = "Visual Analysis: a settings page"
+
+        remembered = tutor_agent._build_context(session, None)[-1]["content"]
+        live = tutor_agent._build_context(session, "Visual Analysis: a settings page")[-1][
+            "content"
+        ]
+
+        assert "showed a moment ago" in remembered
+        assert "right now" in live
+
+    def test_no_visual_context_once_the_screen_is_forgotten(self, tutor_agent):
+        """Stopping a share clears the captures, and the tutor stops claiming to see"""
+        session = SessionState(session_id="visual-session")
+        session.visual_analyses["ref-1"] = "Visual Analysis: a settings page"
+        session.visual_analyses.clear()
+
+        messages = tutor_agent._build_context(session, None)
+
+        assert all("sharing their screen" not in m["content"] for m in messages)
+
     def test_get_system_prompt_mathematics(self, tutor_agent):
         """Test mathematics domain system prompt"""
         session = SessionState(
@@ -130,9 +162,11 @@ class TestTutorAgentCore:
         
         prompt = tutor_agent._get_system_prompt(session)
         
-        assert prompt == MATHEMATICS_PROMPT
+        assert prompt.startswith(MATHEMATICS_PROMPT)
         assert "mathematics tutor" in prompt.lower()
         assert "algebra" in prompt.lower()
+        # The answer is spoken, so every domain closes with the rules for that
+        assert SPOKEN_STYLE in prompt
     
     def test_get_system_prompt_general(self, tutor_agent):
         """Test general domain system prompt"""
@@ -143,8 +177,9 @@ class TestTutorAgentCore:
         
         prompt = tutor_agent._get_system_prompt(session)
         
-        assert prompt == GENERAL_PROMPT
+        assert prompt.startswith(GENERAL_PROMPT)
         assert "educational ai tutor" in prompt.lower()
+        assert SPOKEN_STYLE in prompt
     
     def test_get_system_prompt_language_learning(self, tutor_agent):
         """Test language learning domain system prompt with formatting"""
@@ -191,7 +226,7 @@ class TestTutorAgentCore:
             call_args = mock_create.call_args
             
             assert call_args.kwargs["model"] == settings.tutor_model
-            assert call_args.kwargs["max_tokens"] == 500
+            assert call_args.kwargs["max_tokens"] == 180
             assert call_args.kwargs["temperature"] == 0.7
             
             # Verify messages structure

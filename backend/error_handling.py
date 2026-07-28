@@ -40,14 +40,14 @@ _SECRET_PATTERNS = [
 
 # Human-readable message per module, used when an error reaches the user
 MODULE_MESSAGES = {
-    "audio_processor": "We couldn't understand the audio. Please try speaking again.",
-    "audio_output_processor": "Speech synthesis failed. Showing the text response instead.",
-    "vision_processor": "We couldn't analyze the screenshot. Try capturing it again.",
-    "tutor_agent": "The tutor couldn't generate a response. Please try again.",
-    "session_manager": "We couldn't load your session. Your progress has been preserved.",
-    "rate_limiter": "Too many requests right now. Please wait a moment.",
+    "audio_processor": "No entendimos el audio. Vuelve a hablar, por favor.",
+    "audio_output_processor": "No se pudo generar la voz. Te mostramos la respuesta escrita.",
+    "vision_processor": "No pudimos analizar la captura. Inténtalo de nuevo.",
+    "tutor_agent": "Vera no pudo generar una respuesta. Inténtalo de nuevo.",
+    "session_manager": "No pudimos cargar tu sesión. Tu avance quedó guardado.",
+    "rate_limiter": "Demasiadas peticiones por ahora. Espera un momento.",
 }
-DEFAULT_MODULE_MESSAGE = "Something went wrong. Please try again."
+DEFAULT_MODULE_MESSAGE = "Algo salió mal. Inténtalo de nuevo."
 
 
 def sanitize(text: str, max_length: int = 300) -> str:

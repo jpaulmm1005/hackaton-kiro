@@ -296,7 +296,7 @@ class TestAudioProcessing:
                 for call in calls:
                     msg = call[0][0]
                     if msg['type'] == MessageType.INFO:
-                        if 'truncated' in msg['payload']['message'].lower():
+                        if 'recortamos' in msg['payload']['message'].lower():
                             assert '120' in msg['payload']['message']
                             truncation_notified = True
                 

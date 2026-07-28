@@ -56,7 +56,7 @@ async def test_tutor_agent_basic_flow():
         
         # Check model and parameters
         assert call_kwargs["model"] == settings.tutor_model
-        assert call_kwargs["max_tokens"] == 500
+        assert call_kwargs["max_tokens"] == 180
         assert call_kwargs["temperature"] == 0.7
         
         # Check messages structure
@@ -202,9 +202,10 @@ async def test_tutor_agent_token_limit():
         
         await agent.generate_response("Test question", session)
         
-        # Verify max_tokens is set to 500 (cost optimization)
+        # A spoken turn is a couple of sentences; the cap keeps a runaway one
+        # from being read aloud for a minute, and caps the TTS bill with it
         call_kwargs = mock_create.call_args.kwargs
-        assert call_kwargs["max_tokens"] == 500
+        assert call_kwargs["max_tokens"] == 180
         
         print("✓ Token limit test passed")
 

@@ -41,7 +41,7 @@ class TestProgressIndicator:
         messages = sent_messages(websocket)
         assert len(messages) == 1
         assert messages[0]["type"] == MessageType.INFO
-        assert messages[0]["payload"]["message"] == "Processing..."
+        assert messages[0]["payload"]["message"] == "Procesando…"
 
     @pytest.mark.asyncio
     async def test_progress_status_is_configurable(self, websocket):

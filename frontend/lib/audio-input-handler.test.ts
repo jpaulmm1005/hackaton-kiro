@@ -106,14 +106,26 @@ class MockAnalyserNode {
   frequencyBinCount = 1024;
   smoothingTimeConstant = 0.8;
 
+  /**
+   * Peak deviation of the fake waveform, 0 to 127.
+   *
+   * The handler reads the waveform, so tests set a loudness here rather than
+   * stubbing the read: 0 is a dead room, ~4 is a fan, ~60 is a voice.
+   */
+  amplitude = 30;
+
   connect(destination: any) {}
   disconnect() {}
 
-  getByteFrequencyData(array: Uint8Array) {
-    // Simulate audio data
+  getByteTimeDomainData(array: Uint8Array) {
+    // A square wave at `amplitude` around the 128 midpoint
     for (let i = 0; i < array.length; i++) {
-      array[i] = Math.floor(Math.random() * 128); // Simulate moderate audio level
+      array[i] = 128 + (i % 2 === 0 ? this.amplitude : -this.amplitude);
     }
+  }
+
+  getByteFrequencyData(array: Uint8Array) {
+    array.fill(Math.min(255, this.amplitude * 2));
   }
 }
 
@@ -549,12 +561,9 @@ describe('AudioInputHandler', () => {
       
       await handler.startRecording();
       
-      // Mock analyser to return low audio levels (silence)
+      // A dead room
       const mockAnalyser = (handler as any).analyser as MockAnalyserNode;
-      mockAnalyser.getByteFrequencyData = jest.fn((array: Uint8Array) => {
-        // Fill with very low values (silence)
-        array.fill(0);
-      });
+      mockAnalyser.amplitude = 0;
       
       // Advance time to trigger VAD checks
       jest.advanceTimersByTime(100); // First VAD check
@@ -602,10 +611,8 @@ describe('AudioInputHandler', () => {
       
       // Mock silence
       const mockAnalyser = (handler as any).analyser as MockAnalyserNode;
-      mockAnalyser.getByteFrequencyData = jest.fn((array: Uint8Array) => {
-        array.fill(0);
-      });
-      
+      mockAnalyser.amplitude = 0;
+
       // Advance time by less than timeout
       jest.advanceTimersByTime(100); // Start VAD
       jest.advanceTimersByTime(1400);
@@ -638,16 +645,12 @@ describe('AudioInputHandler', () => {
       const mockAnalyser = (handler as any).analyser as MockAnalyserNode;
       
       // Start with silence
-      mockAnalyser.getByteFrequencyData = jest.fn((array: Uint8Array) => {
-        array.fill(0);
-      });
+      mockAnalyser.amplitude = 0;
       jest.advanceTimersByTime(100); // Start VAD check
       jest.advanceTimersByTime(1000); // Wait but not timeout
-      
+
       // Now simulate audio
-      mockAnalyser.getByteFrequencyData = jest.fn((array: Uint8Array) => {
-        array.fill(128); // High level
-      });
+      mockAnalyser.amplitude = 60;
       jest.advanceTimersByTime(100); // VAD check detects audio
       
       // Wait full timeout period from audio detection
@@ -656,6 +659,334 @@ describe('AudioInputHandler', () => {
       // Should not have triggered because timer was reset
       expect(onSilenceDetected).not.toHaveBeenCalled();
       
+      handler.dispose();
+    });
+  });
+
+  /**
+   * The microphone the session actually uses: opened once and left open, with
+   * speech cut out of the stream as it happens.
+   *
+   * Requirements: 1.2, 1.5, 1.8, 11.15
+   */
+  describe('Open microphone', () => {
+    /** Put a loudness on the microphone: 0 is a dead room, 60 is a voice */
+    const feed = (handler: AudioInputHandler, amplitude: number) => {
+      (handler as any).analyser.amplitude = amplitude;
+    };
+    const silence = (handler: AudioInputHandler) => feed(handler, 0);
+    const voice = (handler: AudioInputHandler) => feed(handler, 60);
+
+    /** Advance past the confirmation window with a voice on the input */
+    const speakFor = (handler: AudioInputHandler, ms: number) => {
+      voice(handler);
+      jest.advanceTimersByTime(ms);
+    };
+
+    /**
+     * Let the handler measure the room before anybody speaks into it.
+     *
+     * The first frames after the microphone opens are spent listening, so a
+     * test that speaks immediately is testing the calibration window instead
+     * of the thing it means to.
+     */
+    const measureRoom = (handler: AudioInputHandler) => {
+      silence(handler);
+      jest.advanceTimersByTime(600);
+    };
+
+    it('announces speech only once it has been sustained', async () => {
+      const onSpeechStart = jest.fn();
+      const handler = new AudioInputHandler(
+        { speechConfirmMs: 200, debug: false },
+        { onSpeechStart }
+      );
+
+      await handler.startContinuous();
+
+      silence(handler);
+      jest.advanceTimersByTime(600);
+      expect(onSpeechStart).not.toHaveBeenCalled();
+
+      // A single loud frame is a door slamming, not a question
+      speakFor(handler, 100);
+      expect(onSpeechStart).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(100);
+      expect(onSpeechStart).toHaveBeenCalledTimes(1);
+
+      // Announced once per recording, not once per frame
+      jest.advanceTimersByTime(1000);
+      expect(onSpeechStart).toHaveBeenCalledTimes(1);
+
+      handler.dispose();
+    });
+
+    it('never sends a recording that contains no speech', async () => {
+      const onUtterance = jest.fn();
+      const handler = new AudioInputHandler(
+        { silenceTimeout: 1500, debug: false },
+        { onUtterance }
+      );
+
+      await handler.startContinuous();
+      silence(handler);
+      (handler as any).mediaRecorder.requestData();
+
+      jest.advanceTimersByTime(5000);
+
+      expect(onUtterance).not.toHaveBeenCalled();
+      expect(handler.getState()).toBe(MicrophoneState.ACTIVE);
+
+      handler.dispose();
+    });
+
+    it('hands the utterance over and re-opens the microphone', async () => {
+      const onUtterance = jest.fn();
+      const handler = new AudioInputHandler(
+        { silenceTimeout: 1500, debug: false },
+        { onUtterance }
+      );
+
+      await handler.startContinuous();
+      measureRoom(handler);
+      speakFor(handler, 300);
+      (handler as any).mediaRecorder.requestData();
+
+      const firstRecorder = (handler as any).mediaRecorder;
+
+      silence(handler);
+      jest.advanceTimersByTime(1600);
+
+      expect(onUtterance).toHaveBeenCalledTimes(1);
+
+      // The re-arm is deferred by a tick out of the recorder's own onstop
+      jest.advanceTimersByTime(1);
+
+      expect((handler as any).mediaRecorder).not.toBe(firstRecorder);
+      expect(handler.getState()).toBe(MicrophoneState.ACTIVE);
+
+      handler.dispose();
+    });
+
+    /**
+     * Waiting for speech is unbounded, so the recorder cannot keep everything
+     * it hears. It keeps the header and the moment before the first syllable.
+     */
+    it('keeps only a pre-roll while it waits for speech', async () => {
+      const handler = new AudioInputHandler({ preRollSlices: 2, debug: false });
+
+      await handler.startContinuous();
+      measureRoom(handler);
+
+      for (let i = 0; i < 8; i++) {
+        (handler as any).mediaRecorder.requestData();
+      }
+
+      expect((handler as any).audioChunks).toHaveLength(3);
+
+      speakFor(handler, 300);
+      (handler as any).mediaRecorder.requestData();
+      (handler as any).mediaRecorder.requestData();
+
+      // Once there is speech, nothing is thrown away
+      expect((handler as any).audioChunks).toHaveLength(5);
+
+      handler.dispose();
+    });
+
+    it('drops what it was recording when the user mutes mid-sentence', async () => {
+      const onUtterance = jest.fn();
+      const handler = new AudioInputHandler({ debug: false }, { onUtterance });
+
+      await handler.startContinuous();
+      speakFor(handler, 300);
+      (handler as any).mediaRecorder.requestData();
+
+      handler.stopContinuous();
+      jest.advanceTimersByTime(10);
+
+      expect(onUtterance).not.toHaveBeenCalled();
+      expect(handler.isContinuousActive()).toBe(false);
+      expect(handler.getState()).toBe(MicrophoneState.INACTIVE);
+
+      handler.dispose();
+    });
+
+    /**
+     * Requirement 1.8: the timeout has to measure the whole open microphone,
+     * not one recording, or re-arming would reset it forever.
+     */
+    it('closes an open microphone nobody has spoken into', async () => {
+      const onContinuousTimeout = jest.fn();
+      const handler = new AudioInputHandler(
+        { continuousTimeout: 60 * 60 * 1000, silenceTimeout: 1500, debug: false },
+        { onContinuousTimeout }
+      );
+
+      await handler.startContinuous();
+      silence(handler);
+
+      // Long enough for many recordings to have started and stopped
+      jest.advanceTimersByTime(60 * 60 * 1000);
+
+      expect(onContinuousTimeout).toHaveBeenCalledTimes(1);
+      expect(handler.isContinuousActive()).toBe(false);
+      expect(handler.getState()).toBe(MicrophoneState.INACTIVE);
+
+      handler.dispose();
+    });
+
+    it('keeps the microphone open while the user keeps talking', async () => {
+      const onContinuousTimeout = jest.fn();
+      const handler = new AudioInputHandler(
+        { continuousTimeout: 10000, silenceTimeout: 1500, debug: false },
+        { onContinuousTimeout }
+      );
+
+      await handler.startContinuous();
+
+      silence(handler);
+      jest.advanceTimersByTime(8000);
+      speakFor(handler, 300);
+      jest.advanceTimersByTime(8000);
+
+      expect(onContinuousTimeout).not.toHaveBeenCalled();
+      expect(handler.isContinuousActive()).toBe(true);
+
+      handler.dispose();
+    });
+
+    /**
+     * The failure this exists to prevent: in a room with a fan, traffic or a
+     * café behind you, a fixed threshold is never crossed downwards. The
+     * recording stays open forever and the tutor never answers.
+     */
+    it('ends the turn in a room that is never silent', async () => {
+      const onUtterance = jest.fn();
+      const handler = new AudioInputHandler(
+        { silenceTimeout: 1100, speechMarginDb: 12, debug: false },
+        { onUtterance }
+      );
+
+      await handler.startContinuous();
+
+      // Constant background noise — a fan, a street, a café
+      feed(handler, 6);
+      jest.advanceTimersByTime(3000);
+      (handler as any).mediaRecorder.requestData();
+
+      // Nothing was said, so nothing goes out
+      expect(onUtterance).not.toHaveBeenCalled();
+
+      // Speaking over that same noise still registers
+      feed(handler, 60);
+      jest.advanceTimersByTime(600);
+      (handler as any).mediaRecorder.requestData();
+
+      // ...and dropping back to the room's own noise ends the turn
+      feed(handler, 6);
+      jest.advanceTimersByTime(1200);
+
+      expect(onUtterance).toHaveBeenCalledTimes(1);
+
+      handler.dispose();
+    });
+
+    /**
+     * The guarantee: whatever the room does, the turn eventually goes out.
+     *
+     * Endpointing can be defeated — a television, a fan that ramps up, gain
+     * control fighting the room. Hanging on to a recording nobody will ever
+     * hear is the one outcome that has no recovery, so there is a deadline.
+     * The noise window is stretched out of the way here so that only the
+     * deadline itself can end this turn.
+     */
+    it('sends the turn even when the noise never lets up', async () => {
+      const onUtterance = jest.fn();
+      const handler = new AudioInputHandler(
+        {
+          endpointFailsafeMs: 3000,
+          noiseWindowMs: 60000,
+          silenceTimeout: 1100,
+          debug: false,
+        },
+        { onUtterance }
+      );
+
+      await handler.startContinuous();
+      measureRoom(handler);
+      speakFor(handler, 300);
+      (handler as any).mediaRecorder.requestData();
+
+      // The level never comes back down again
+      jest.advanceTimersByTime(4000);
+
+      expect(onUtterance).toHaveBeenCalledTimes(1);
+
+      handler.dispose();
+    });
+
+    it('measures the room instead of trusting a constant', async () => {
+      const handler = new AudioInputHandler({ speechMarginDb: 12, debug: false });
+
+      await handler.startContinuous();
+
+      feed(handler, 6);
+      jest.advanceTimersByTime(3000);
+
+      const floor = handler.getNoiseFloor();
+
+      // The estimate tracked the room, and the bar sits above it
+      expect(floor).toBeGreaterThan(-40);
+      expect(floor).toBeLessThan(0);
+      expect((handler as any).speechThresholdDb()).toBeCloseTo(floor + 12, 5);
+
+      handler.dispose();
+    });
+
+    it('reports the input level for the meter', async () => {
+      const onLevel = jest.fn();
+      const handler = new AudioInputHandler({ vadThreshold: -40, debug: false }, { onLevel });
+
+      await handler.startContinuous();
+
+      silence(handler);
+      jest.advanceTimersByTime(100);
+      expect(onLevel).toHaveBeenLastCalledWith(expect.any(Number), false);
+
+      voice(handler);
+      jest.advanceTimersByTime(100);
+      expect(onLevel).toHaveBeenLastCalledWith(expect.any(Number), true);
+
+      handler.dispose();
+    });
+
+    it('can raise the bar speech has to clear', async () => {
+      const onSpeechStart = jest.fn();
+      const handler = new AudioInputHandler(
+        { vadThreshold: -40, speechConfirmMs: 200, debug: false },
+        { onSpeechStart }
+      );
+
+      await handler.startContinuous();
+
+      // Measure a quiet room first, so only the absolute floor is in play
+      silence(handler);
+      jest.advanceTimersByTime(600);
+
+      // Quiet enough to pass -40, not enough to pass -3
+      handler.setVadThreshold(-3);
+      feed(handler, 60);
+      jest.advanceTimersByTime(600);
+
+      expect(onSpeechStart).not.toHaveBeenCalled();
+
+      handler.setVadThreshold(-40);
+      jest.advanceTimersByTime(300);
+
+      expect(onSpeechStart).toHaveBeenCalledTimes(1);
+
       handler.dispose();
     });
   });
@@ -910,10 +1241,8 @@ describe('AudioInputHandler', () => {
       
       // Mock silence
       const mockAnalyser = (handler as any).analyser as MockAnalyserNode;
-      mockAnalyser.getByteFrequencyData = jest.fn((array: Uint8Array) => {
-        array.fill(0);
-      });
-      
+      mockAnalyser.amplitude = 0;
+
       // Advance time beyond silence timeout
       jest.advanceTimersByTime(100); // VAD check
       jest.advanceTimersByTime(2000);

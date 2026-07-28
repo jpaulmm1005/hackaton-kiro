@@ -1,14 +1,25 @@
-# Multimodal AI Tutor
+# Vera
 
-A real-time educational assistant that combines audio conversation, visual context understanding, and natural voice interaction. The system enables students to ask questions verbally while the tutor analyzes their screen content to provide contextual, domain-specific guidance.
+Vera sees your screen and tells you what to do. You talk to her while you work,
+share what you have in front of you, and she talks you through it step by step —
+naming the button and where it is, not describing the picture back to you.
+
+The session behaves like a call rather than a form: you join once, your
+microphone stays open, and talking over an answer cuts it off mid-sentence.
 
 ## Features
 
-- **Bidirectional Audio**: Natural voice conversation with <3s speech-to-text and <2s text-to-speech latency
-- **Visual Context Understanding**: On-demand screen capture with OCR, equation recognition, and design analysis
-- **Domain Specialization**: Mathematics, language learning, and design feedback
-- **Conversational Memory**: Context window maintaining 20 conversation turns with visual references
-- **Real-Time Performance**: <5s total response latency for 95% of interactions
+- **Open microphone**: no button to hold. Speech is detected against the room's
+  own noise, so it works with a fan, a street or a café behind you
+- **Interruptible**: talk over an answer and it stops, the way a person would
+- **Live screen sharing**: shared once and kept, so every question after that
+  already has the picture
+- **Guidance, not description**: the vision pass reports the clickable elements
+  and where they are, so the answer is "the orange button at the bottom of the
+  left sidebar" instead of a guess
+- **Spoken-length answers**: one to three sentences, because this is heard, not read
+- **Conversational memory**: 20 turns of context, with the screen forgotten the
+  moment you stop sharing
 
 ## Tech Stack
 

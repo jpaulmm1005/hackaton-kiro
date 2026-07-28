@@ -66,7 +66,10 @@ export interface ControlPayload {
     | 'set_language'
     // Privacy consent (Requirements 13.7, 13.8, 13.9)
     | 'set_visual_consent'
-    | 'set_history_consent';
+    | 'set_history_consent'
+    // A screen started or stopped being shared, so the tutor knows whether it
+    // still has eyes on anything
+    | 'set_screen_sharing';
   params?: Record<string, any>;
 }
 
@@ -232,6 +235,19 @@ export class WebSocketClient {
     this.sendMessage({
       type: MessageType.CONTROL,
       payload: { action, params },
+    });
+  }
+
+  /**
+   * Send a typed question.
+   *
+   * It takes the same path as a spoken one minus the transcription step, so
+   * the answer comes back as speech either way.
+   */
+  sendText(text: string): void {
+    this.sendMessage({
+      type: MessageType.TRANSCRIPTION,
+      payload: text,
     });
   }
 

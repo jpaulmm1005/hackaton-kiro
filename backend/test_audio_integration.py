@@ -60,7 +60,7 @@ class TestAudioIntegration:
                     # Receive info message (processing started)
                     response = websocket.receive_json()
                     assert response["type"] == "info"
-                    assert "Generating audio response" in response["payload"]["message"]
+                    assert "Generando la respuesta en audio" in response["payload"]["message"]
                     
                     # Receive audio chunks
                     chunk1 = websocket.receive_bytes()

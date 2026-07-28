@@ -318,7 +318,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             "payload": {
                                 "module": "websocket_router",
                                 "error_type": "unknown_message_type",
-                                "message": f"Unknown message type: {message_type}"
+                                "message": f"Tipo de mensaje desconocido: {message_type}"
                             }
                         })
                 
@@ -329,7 +329,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         "payload": {
                             "module": "websocket_router",
                             "error_type": "json_parse_error",
-                            "message": "Invalid JSON format"
+                            "message": "El formato JSON no es válido"
                         }
                     })
                 except Exception as e:
@@ -423,7 +423,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": "Session started",
+                    "message": "Sesión iniciada",
                     "session_id": session_id,
                     "teaching_domain": session.teaching_domain
                 }
@@ -436,7 +436,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": "Session reset",
+                    "message": "Sesión reiniciada",
                     "session_id": session_id
                 }
             })
@@ -451,7 +451,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                     await websocket.send_json({
                         "type": MessageType.INFO,
                         "payload": {
-                            "message": f"Domain changed to {domain_str}",
+                            "message": f"Cambiamos a {domain_str}",
                             "teaching_domain": domain_str
                         }
                     })
@@ -461,7 +461,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                         "payload": {
                             "module": "control_handler",
                             "error_type": "invalid_domain",
-                            "message": f"Invalid teaching domain: {domain_str}"
+                            "message": f"Área de estudio no válida: {domain_str}"
                         }
                     })
             else:
@@ -470,7 +470,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                     "payload": {
                         "module": "control_handler",
                         "error_type": "missing_parameter",
-                        "message": "Missing domain parameter"
+                        "message": "Falta indicar el área de estudio"
                     }
                 })
         
@@ -497,7 +497,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                         "module": "control_handler",
                         "error_type": "invalid_language",
                         "message": (
-                            f"Unsupported language or level: "
+                            f"Idioma o nivel no admitido: "
                             f"{language_str or ''} {level_str or ''}".strip()
                         ),
                     }
@@ -509,8 +509,8 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": f"Practising in {session.target_language.value}"
-                               if session.target_language else "Language cleared",
+                    "message": f"Practicando en {session.target_language.value}"
+                               if session.target_language else "Idioma sin definir",
                     "target_language": session.target_language.value
                                        if session.target_language else None,
                     "proficiency_level": session.proficiency_level.value
@@ -523,7 +523,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": f"Audio {action}d",
+                    "message": "Audio silenciado" if action == "mute" else "Audio activado",
                     "action": action
                 }
             })
@@ -540,11 +540,36 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                 "type": MessageType.INFO,
                 "payload": {
                     "message": (
-                        "Screen capture enabled"
+                        "Pantalla habilitada"
                         if granted
-                        else "Screen capture disabled. Audio tutoring still works."
+                        else "Pantalla deshabilitada. Hablar con Vera sigue funcionando."
                     ),
                     "visual_consent": granted,
+                }
+            })
+
+        elif action == "set_screen_sharing":
+            # The screen went away. Whatever was last seen on it is now a
+            # photograph of somewhere the user no longer is, and the tutor was
+            # still describing it as "your screen" minutes after they stopped
+            # sharing. Forgetting is the only honest option.
+            sharing = bool(params.get("sharing"))
+            session = await session_manager.get_or_create(session_id)
+
+            if not sharing:
+                session.visual_analyses.clear()
+
+            await session_manager.save(session)
+
+            await websocket.send_json({
+                "type": MessageType.INFO,
+                "payload": {
+                    "message": (
+                        "Compartiendo pantalla"
+                        if sharing
+                        else "Dejaste de compartir. Vera ya no ve tu pantalla."
+                    ),
+                    "screen_sharing": sharing,
                 }
             })
 
@@ -563,9 +588,9 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                 "type": MessageType.INFO,
                 "payload": {
                     "message": (
-                        "Session history will be kept for 30 days"
+                        "Guardaremos el historial por 30 días"
                         if granted
-                        else "Session history deleted"
+                        else "Historial eliminado"
                     ),
                     "history_consent": granted,
                 }
@@ -578,7 +603,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                 "payload": {
                     "module": "control_handler",
                     "error_type": "unknown_action",
-                    "message": f"Unknown control action: {action}"
+                    "message": f"Acción de control desconocida: {action}"
                 }
             })
     
@@ -664,7 +689,7 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
                     module="tutor_agent",
                     error=e,
                     session_id=session_id,
-                    text_fallback="I apologize, but I encountered an error generating a response. Please try again."
+                    text_fallback="Disculpa, tuve un problema al generar la respuesta. Inténtalo de nuevo."
                 )
                 return
 
@@ -689,7 +714,7 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": "Generating audio response...",
+                    "message": "Generando la respuesta en audio…",
                     "text": response_text
                 }
             })
@@ -716,7 +741,7 @@ async def handle_audio_message(websocket: WebSocket, session_id: str, audio_data
                 error=e,
                 session_id=session_id,
                 text_fallback=response_text,
-                message="Speech synthesis failed. Displaying text response."
+                message="No se pudo generar la voz. Te mostramos la respuesta escrita."
             )
 
         # Step 4: Save conversation turn to session context
@@ -806,8 +831,8 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
                     "module": "privacy",
                     "error_type": "visual_consent_required",
                     "message": (
-                        "Screen capture is off. Accept the privacy notice to share "
-                        "your screen with the tutor."
+                        "Compartir pantalla está desactivado. Acepta el aviso de "
+                        "privacidad para mostrarle tu pantalla al tutor."
                     )
                 }
             })
@@ -820,7 +845,7 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
         await websocket.send_json({
             "type": MessageType.INFO,
             "payload": {
-                "message": "Processing image...",
+                "message": "Procesando la imagen…",
                 "status": "analyzing"
             }
         })
@@ -841,7 +866,7 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
         await websocket.send_json({
             "type": MessageType.INFO,
             "payload": {
-                "message": "Image analyzed successfully",
+                "message": "Imagen analizada",
                 "status": "completed",
                 "visual_ref_id": visual_ref_id,
                 "content_types": visual_analysis.content_types,
@@ -923,7 +948,7 @@ async def handle_image_message(websocket: WebSocket, session_id: str, image_data
             "payload": {
                 "module": "vision_processor",
                 "error_type": "unexpected_error",
-                "message": f"An unexpected error occurred: {str(e)}"
+                "message": "Ocurrió un error inesperado. Inténtalo de nuevo."
             }
         })
     
@@ -972,7 +997,7 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
             "payload": {
                 "module": "transcription_handler",
                 "error_type": "empty_transcription",
-                "message": "No text received to answer."
+                "message": "No llegó ningún texto que responder."
             }
         })
         return
@@ -1006,7 +1031,7 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
         await websocket.send_json({
             "type": MessageType.INFO,
             "payload": {
-                "message": "Generating audio response...",
+                "message": "Generando la respuesta en audio…",
                 "text": response_text
             }
         })
@@ -1038,7 +1063,7 @@ async def handle_transcription_message(websocket: WebSocket, session_id: str, pa
             "payload": {
                 "module": "audio_output_processor",
                 "error_type": "tts_failure",
-                "message": "Speech synthesis failed. Displaying text response.",
+                "message": "No se pudo generar la voz. Te mostramos la respuesta escrita.",
                 "text_fallback": response_text
             }
         })
@@ -1124,8 +1149,8 @@ async def handle_combined_audio_visual_message(
                     "module": "privacy",
                     "error_type": "visual_consent_required",
                     "message": (
-                        "Screen capture is off, answering from audio only. Accept "
-                        "the privacy notice to share your screen."
+                        "Compartir pantalla está desactivado; respondemos solo con "
+                        "el audio. Acepta el aviso de privacidad para mostrarla."
                     )
                 }
             })
@@ -1202,7 +1227,7 @@ async def handle_combined_audio_visual_message(
                 "payload": {
                     "module": "combined_handler",
                     "error_type": "no_input",
-                    "message": "Failed to process audio or image"
+                    "message": "No pudimos procesar el audio o la imagen"
                 }
             })
             return
@@ -1214,7 +1239,19 @@ async def handle_combined_audio_visual_message(
 
         # Generate unified response using TutorAgentCore with both contexts
         user_input = transcript or "Please analyze this image."
-        
+
+        # A capture arrived but could not be described — the vision service was
+        # rate limited, or the frame was unreadable. Say so instead of passing
+        # nothing: with no visual context at all the tutor answers that it is a
+        # model and cannot see screens, while the user is watching it share.
+        if image_data and not analysis_text:
+            analysis_text = (
+                "The learner is sharing their screen right now, but this "
+                "capture could not be read. Acknowledge that you can see their "
+                "screen, say the last capture did not come through, and ask "
+                "them to describe it or to ask again."
+            )
+
         try:
             response_text = await tutor_agent.generate_response(
                 user_input=user_input,
@@ -1244,7 +1281,7 @@ async def handle_combined_audio_visual_message(
             await websocket.send_json({
                 "type": MessageType.INFO,
                 "payload": {
-                    "message": "Generating audio response...",
+                    "message": "Generando la respuesta en audio…",
                     "text": response_text,
                     "visual_ref_id": visual_ref_id if visual_ref_id else None
                 }
@@ -1271,7 +1308,7 @@ async def handle_combined_audio_visual_message(
                 error=e,
                 session_id=session_id,
                 text_fallback=response_text,
-                message="Speech synthesis failed. Displaying text response."
+                message="No se pudo generar la voz. Te mostramos la respuesta escrita."
             )
 
         # Save conversation turn
