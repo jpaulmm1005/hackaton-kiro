@@ -3,6 +3,7 @@ Configuration management for the Multimodal AI Tutor backend
 Loads environment variables and provides centralized settings
 """
 
+from pydantic import ValidationError
 from pydantic_settings import BaseSettings
 from typing import Optional
 
@@ -97,5 +98,36 @@ class Settings(BaseSettings):
         case_sensitive = False
 
 
+def _load_settings() -> "Settings":
+    """
+    Build the settings, or say plainly what is missing.
+
+    A missing key surfaces as a pydantic ValidationError at import time, which
+    reaches the operator as forty lines of traceback ending in "Field required"
+    — accurate, and useless if you are looking at a deploy log wondering what
+    to type into which dashboard. On a hosted deploy this is the first thing
+    anyone sees, so it is worth spelling out.
+    """
+    try:
+        return Settings()
+    except ValidationError as exc:
+        missing = [
+            str(error["loc"][0]).upper()
+            for error in exc.errors()
+            if error["type"] == "missing"
+        ]
+
+        if not missing:
+            raise
+
+        raise RuntimeError(
+            "The backend cannot start because these environment variables are "
+            f"not set: {', '.join(missing)}.\n"
+            "Set them where the service runs (on Render, the service's "
+            "Environment tab) or in backend/.env for a local run. "
+            "DEPLOYMENT.md lists where each key comes from."
+        ) from exc
+
+
 # Singleton instance
-settings = Settings()
+settings = _load_settings()
