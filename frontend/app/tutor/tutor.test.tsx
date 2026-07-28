@@ -18,6 +18,8 @@ let audioOutput: any;
 let audioOutputEvents: any;
 let screenShare: any;
 let screenShareEvents: any;
+let browserVoice: any;
+let browserVoiceEvents: any;
 let wsClient: any;
 let wsEvents: any;
 
@@ -71,6 +73,25 @@ jest.mock('@/lib/audio-output-handler', () => ({
     STOPPED: 'stopped',
     ERROR: 'error',
   },
+}));
+
+jest.mock('@/lib/browser-voice', () => ({
+  createBrowserVoice: jest.fn((events) => {
+    browserVoiceEvents = events;
+    let talking = false;
+    browserVoice = {
+      isSupported: jest.fn().mockReturnValue(true),
+      isSpeaking: jest.fn(() => talking),
+      speak: jest.fn(() => {
+        talking = true;
+        events.onStart?.();
+      }),
+      cancel: jest.fn(() => {
+        talking = false;
+      }),
+    };
+    return browserVoice;
+  }),
 }));
 
 jest.mock('@/lib/screen-share', () => ({
@@ -531,6 +552,65 @@ describe('Tutoring session', () => {
       expect(
         transcript().getByText('The derivative is the rate of change.')
       ).toBeInTheDocument();
+    });
+
+    /**
+     * The synthesis service runs on somebody else's quota, and a quota runs
+     * out mid-demo. A product you talk to must not answer in silence.
+     */
+    it('says the answer with the browser voice when the service cannot', async () => {
+      render(<TutorPage />);
+      await join();
+
+      act(() => {
+        wsEvents.onError({
+          module: 'audio_output_processor',
+          error_type: 'tts_failure',
+          message: 'Speech synthesis failed.',
+          text_fallback: 'Empieza por factorizar.',
+        });
+      });
+
+      expect(browserVoice.speak).toHaveBeenCalledWith('Empieza por factorizar.', 'es');
+      expect(screen.getByTestId('activity-status')).toHaveTextContent('Hablando');
+    });
+
+    it('can be interrupted while the browser voice is talking', async () => {
+      render(<TutorPage />);
+      await join();
+
+      act(() => {
+        wsEvents.onError({
+          module: 'audio_output_processor',
+          error_type: 'tts_failure',
+          message: 'Speech synthesis failed.',
+          text_fallback: 'Empieza por factorizar.',
+        });
+      });
+
+      await act(async () => {
+        audioInputEvents.onSpeechStart();
+      });
+
+      expect(browserVoice.cancel).toHaveBeenCalled();
+    });
+
+    it('stays quiet when the tutor is muted', async () => {
+      render(<TutorPage />);
+      await join();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Silenciar a Tino' }));
+
+      act(() => {
+        wsEvents.onError({
+          module: 'audio_output_processor',
+          error_type: 'tts_failure',
+          message: 'Speech synthesis failed.',
+          text_fallback: 'Empieza por factorizar.',
+        });
+      });
+
+      expect(browserVoice.speak).not.toHaveBeenCalled();
     });
   });
 

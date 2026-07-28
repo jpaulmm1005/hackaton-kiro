@@ -23,6 +23,7 @@ import {
   PlaybackState,
   createAudioOutputHandler,
 } from '@/lib/audio-output-handler';
+import { BrowserVoice, createBrowserVoice } from '@/lib/browser-voice';
 import { ScreenShareModule, createScreenShare } from '@/lib/screen-share';
 import {
   WebSocketClient,
@@ -135,6 +136,8 @@ export default function TutorPage() {
 
   // Playback
   const [playbackState, setPlaybackState] = useState<PlaybackState>(PlaybackState.IDLE);
+  /** The browser's own synthesiser is speaking, because the service could not */
+  const [fallbackSpeaking, setFallbackSpeaking] = useState(false);
   const [outputMuted, setOutputMuted] = useState(false);
   const [cutToken, setCutToken] = useState(0);
   const [cutting, setCutting] = useState(false);
@@ -158,6 +161,7 @@ export default function TutorPage() {
   const audioInputRef = useRef<AudioInputHandler | null>(null);
   const audioOutputRef = useRef<AudioOutputHandler | null>(null);
   const screenShareRef = useRef<ScreenShareModule | null>(null);
+  const browserVoiceRef = useRef<BrowserVoice | null>(null);
   const wsClientRef = useRef<WebSocketClient | null>(null);
   const shareVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -184,6 +188,7 @@ export default function TutorPage() {
   const turnSeqRef = useRef(0);
   const lastTutorTurnRef = useRef<string | null>(null);
   const panelOpenRef = useRef(panelOpen);
+  const outputMutedRef = useRef(outputMuted);
 
   /**
    * Latest teaching settings, for the connect handler to replay.
@@ -202,16 +207,22 @@ export default function TutorPage() {
     panelOpenRef.current = panelOpen;
   }, [panelOpen]);
 
+  useEffect(() => {
+    outputMutedRef.current = outputMuted;
+  }, [outputMuted]);
+
   const sharing = shareStream !== null;
   const tutorSpeaking =
-    playbackState === PlaybackState.PLAYING || playbackState === PlaybackState.BUFFERING;
+    playbackState === PlaybackState.PLAYING ||
+    playbackState === PlaybackState.BUFFERING ||
+    fallbackSpeaking;
 
   const activity: Activity = useMemo(() => {
-    if (playbackState === PlaybackState.PLAYING) return 'speaking';
+    if (playbackState === PlaybackState.PLAYING || fallbackSpeaking) return 'speaking';
     if (awaitingReply || playbackState === PlaybackState.BUFFERING) return 'thinking';
     if (micOpen) return 'listening';
     return 'idle';
-  }, [playbackState, awaitingReply, micOpen]);
+  }, [playbackState, fallbackSpeaking, awaitingReply, micOpen]);
 
   const flash = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     if (kind === 'error') {
@@ -376,13 +387,24 @@ export default function TutorPage() {
         },
         onError: (error) => {
           setAwaitingReply(false);
-          flash(error.message, 'error');
 
-          // Speech failed but the answer exists; reading it is better than
-          // losing it (Requirement 2.9)
+          // The answer survived, only its voice did not — the synthesis
+          // service is down or out of quota. Say it with the browser's own
+          // voice rather than leaving a product you talk to sitting silent
+          // (Requirement 2.9).
           if (error.text_fallback) {
             addTurn('tutor', error.text_fallback);
+
+            if (!outputMutedRef.current) {
+              browserVoiceRef.current?.speak(
+                error.text_fallback,
+                settingsRef.current.targetLanguage
+              );
+            }
+            return;
           }
+
+          flash(error.message, 'error');
         },
         onInfo: (info) => {
           // An info message carrying text is the reply itself, arriving just
@@ -409,11 +431,15 @@ export default function TutorPage() {
         // Only the on/off of it reaches the interface, never the level
         onLevel: (_db, isSpeech) => setUserSpeaking(isSpeech),
         onSpeechStart: () => {
-          // Talking over the tutor stops it, here and now
+          // Talking over the tutor stops it, here and now — whichever voice
+          // it happens to be using
           const output = audioOutputRef.current;
-          if (!output || !output.isPlaying()) return;
+          const voice = browserVoiceRef.current;
+          if (!output?.isPlaying() && !voice?.isSpeaking()) return;
 
-          output.stop();
+          output?.stop();
+          voice?.cancel();
+          setFallbackSpeaking(false);
           discardReplyRef.current = true;
           setAwaitingReply(false);
           setCutToken((token) => token + 1);
@@ -465,6 +491,11 @@ export default function TutorPage() {
       }
     );
 
+    browserVoiceRef.current = createBrowserVoice({
+      onStart: () => setFallbackSpeaking(true),
+      onEnd: () => setFallbackSpeaking(false),
+    });
+
     screenShareRef.current = createScreenShare(
       { debug: true },
       {
@@ -493,6 +524,7 @@ export default function TutorPage() {
     return () => {
       audioInputRef.current?.dispose();
       audioOutputRef.current?.dispose();
+      browserVoiceRef.current?.cancel();
       screenShareRef.current?.dispose();
       wsClientRef.current?.disconnect();
     };
@@ -555,6 +587,9 @@ export default function TutorPage() {
       output.unmute();
     } else {
       output.mute();
+      // The browser voice has no volume of its own; muting has to silence it
+      browserVoiceRef.current?.cancel();
+      setFallbackSpeaking(false);
     }
 
     setOutputMuted(!outputMuted);
@@ -610,6 +645,8 @@ export default function TutorPage() {
 
       // Asking is taking the floor, whether you say it or type it
       audioOutputRef.current?.stop();
+      browserVoiceRef.current?.cancel();
+      setFallbackSpeaking(false);
 
       addTurn('you', text);
       client.sendText(text);
@@ -665,6 +702,8 @@ export default function TutorPage() {
     wsClientRef.current?.sendControl('reset');
 
     audioOutputRef.current?.stop();
+    browserVoiceRef.current?.cancel();
+    setFallbackSpeaking(false);
     audioBufferRef.current = [];
     discardReplyRef.current = false;
 
