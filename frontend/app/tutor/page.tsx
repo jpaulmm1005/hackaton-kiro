@@ -481,7 +481,7 @@ export default function TutorPage() {
           wsClientRef.current?.sendControl('set_screen_sharing', { sharing: false });
 
           if (reason === 'browser') {
-            flash('Dejaste de compartir. Vera te sigue escuchando.');
+            flash('Dejaste de compartir. Tino te sigue escuchando.');
           }
         },
         onError: (error) => flash(error.message, 'error'),
@@ -597,7 +597,7 @@ export default function TutorPage() {
       if (granted) {
         startSharing();
       } else {
-        flash('La pantalla queda sin compartir. Hablar con Vera sigue funcionando.');
+        flash('La pantalla queda sin compartir. Hablar con Tino sigue funcionando.');
       }
     },
     [startSharing, flash]
@@ -672,7 +672,7 @@ export default function TutorPage() {
     setUnreadCount(0);
     setAwaitingReply(false);
     setShowResetConfirm(false);
-    flash('Empezamos de nuevo. Vera olvidó la conversación.');
+    flash('Empezamos de nuevo. Tino olvidó la conversación.');
   }, [flash]);
 
   const connected = connectionState === ConnectionState.CONNECTED;
@@ -702,7 +702,7 @@ export default function TutorPage() {
 
         <span className="h-4 w-px bg-line" aria-hidden />
 
-        <h1 className="text-base font-semibold leading-none tracking-tight">Vera</h1>
+        <h1 className="text-base font-semibold leading-none tracking-tight">Tino</h1>
 
         <span className="rounded-full border border-line px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-chalk-dim">
           {DOMAIN_LABELS[domain].title}
@@ -754,7 +754,7 @@ export default function TutorPage() {
                   <h2 className="text-3xl font-semibold tracking-tight">Cuando quieras</h2>
                   <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-chalk-dim">
                     Tu micrófono queda abierto toda la sesión: solo habla. Comparte tu
-                    pantalla cuando quieras que Vera vea en qué estás trabajando, y
+                    pantalla cuando quieras que Tino vea en qué estás trabajando, y
                     háblale encima en cualquier momento para cortar una respuesta.
                   </p>
                 </div>
@@ -764,7 +764,7 @@ export default function TutorPage() {
                   disabled={!connected}
                   className="rounded-full bg-you px-8 py-3.5 text-sm font-medium text-stage transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-chalk"
                 >
-                  {connected ? 'Empezar la sesión' : 'Conectando con Vera…'}
+                  {connected ? 'Empezar la sesión' : 'Conectando con Tino…'}
                 </button>
               </div>
             )}
@@ -862,12 +862,12 @@ export default function TutorPage() {
               <li>Tú eliges qué ventana o pantalla compartes, y puedes cortarlo cuando quieras.</li>
               <li>
                 Solo se toma una captura cuando haces una pregunta, y se envía al servicio
-                de visión de Vera para que la describa.
+                de visión de Tino para que la describa.
               </li>
               <li>
                 Las capturas nunca se guardan en disco y se descartan en menos de un minuto.
               </li>
-              <li>Si no aceptas, hablar con Vera sigue funcionando igual que ahora.</li>
+              <li>Si no aceptas, hablar con Tino sigue funcionando igual que ahora.</li>
             </ul>
 
             <div className="mt-6 flex justify-end gap-3">
@@ -902,7 +902,7 @@ export default function TutorPage() {
               ¿Empezamos de nuevo?
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-chalk-dim">
-              Vera olvida todo lo conversado y se borra la transcripción. Tu
+              Tino olvida todo lo conversado y se borra la transcripción. Tu
               configuración queda como está.
             </p>
 

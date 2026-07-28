@@ -43,7 +43,7 @@ MODULE_MESSAGES = {
     "audio_processor": "No entendimos el audio. Vuelve a hablar, por favor.",
     "audio_output_processor": "No se pudo generar la voz. Te mostramos la respuesta escrita.",
     "vision_processor": "No pudimos analizar la captura. Inténtalo de nuevo.",
-    "tutor_agent": "Vera no pudo generar una respuesta. Inténtalo de nuevo.",
+    "tutor_agent": "Tino no pudo generar una respuesta. Inténtalo de nuevo.",
     "session_manager": "No pudimos cargar tu sesión. Tu avance quedó guardado.",
     "rate_limiter": "Demasiadas peticiones por ahora. Espera un momento.",
 }

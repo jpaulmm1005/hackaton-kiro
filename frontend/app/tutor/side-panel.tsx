@@ -106,7 +106,7 @@ export function SidePanel({
             {turns.length === 0 ? (
               <p className="text-sm leading-relaxed text-chalk-dim">
                 Todavía no dijiste nada. Habla en voz alta o escribe tu pregunta abajo:
-                de las dos formas Vera te responde hablando.
+                de las dos formas Tino te responde hablando.
               </p>
             ) : (
               turns.map((turn) => <TurnLine key={turn.id} turn={turn} />)
@@ -277,7 +277,7 @@ function TurnLine({ turn }: { turn: Turn }) {
           isTutor ? 'text-tutor' : 'text-you'
         }`}
       >
-        {isTutor ? 'Vera' : 'Tú'}
+        {isTutor ? 'Tino' : 'Tú'}
       </p>
       <p
         className={

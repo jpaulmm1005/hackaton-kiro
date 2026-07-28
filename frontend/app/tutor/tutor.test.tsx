@@ -201,7 +201,7 @@ describe('Tutoring session', () => {
       render(<TutorPage />);
 
       expect(
-        screen.getByRole('button', { name: /Conectando con Vera/ })
+        screen.getByRole('button', { name: /Conectando con Tino/ })
       ).toBeDisabled();
       expect(audioInput.startContinuous).not.toHaveBeenCalled();
     });

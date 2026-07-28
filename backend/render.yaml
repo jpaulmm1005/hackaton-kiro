@@ -1,4 +1,4 @@
-# Render blueprint for the Vera backend
+# Render blueprint for the Tino backend
 # Deploy by connecting the repository in the Render dashboard and pointing it
 # at this file.
 #
@@ -6,7 +6,7 @@
 
 services:
   - type: web
-    name: vera-backend
+    name: tino-backend
     runtime: python
     # The free plan sleeps after 15 minutes of inactivity and takes about a
     # minute to wake. Wake it with a request to /health before demonstrating,

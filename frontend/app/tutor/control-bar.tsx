@@ -59,7 +59,7 @@ export function ControlBar({
         active={outputMuted}
         onClick={onToggleOutput}
         disabled={disabled}
-        ariaLabel={outputMuted ? 'Activar el sonido de Vera' : 'Silenciar a Vera'}
+        ariaLabel={outputMuted ? 'Activar el sonido de Tino' : 'Silenciar a Tino'}
       >
         {outputMuted ? <SpeakerOffIcon /> : <SpeakerIcon />}
       </ControlButton>

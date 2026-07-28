@@ -1,8 +1,10 @@
-# Vera
+# Tino
 
-Vera sees your screen and tells you what to do. You talk to her while you work,
-share what you have in front of you, and she talks you through it step by step —
+Tino sees your screen and tells you what to do. You talk to it while you work,
+share what you have in front of you, and it talks you through it step by step —
 naming the button and where it is, not describing the picture back to you.
+
+*Tino*, in Spanish, is the knack for getting it right: good judgement and good aim.
 
 The session behaves like a call rather than a form: you join once, your
 microphone stays open, and talking over an answer cuts it off mid-sentence.

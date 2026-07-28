@@ -28,9 +28,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Vera",
+  title: "Tino",
   description:
-    "Vera ve tu pantalla y te dice qué hacer. Háblale mientras trabajas, comparte lo que tienes delante y te guía paso a paso, en voz alta.",
+    "Tino ve tu pantalla y te dice qué hacer. Háblale mientras trabajas, comparte lo que tienes delante y te guía paso a paso, en voz alta.",
 };
 
 export default function RootLayout({

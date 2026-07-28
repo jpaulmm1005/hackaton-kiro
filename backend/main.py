@@ -542,7 +542,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                     "message": (
                         "Pantalla habilitada"
                         if granted
-                        else "Pantalla deshabilitada. Hablar con Vera sigue funcionando."
+                        else "Pantalla deshabilitada. Hablar con Tino sigue funcionando."
                     ),
                     "visual_consent": granted,
                 }
@@ -567,7 +567,7 @@ async def handle_control_message(websocket: WebSocket, session_id: str, payload:
                     "message": (
                         "Compartiendo pantalla"
                         if sharing
-                        else "Dejaste de compartir. Vera ya no ve tu pantalla."
+                        else "Dejaste de compartir. Tino ya no ve tu pantalla."
                     ),
                     "screen_sharing": sharing,
                 }
