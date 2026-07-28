@@ -195,7 +195,7 @@ async def health_check():
 
     return {
         "status": "healthy" if redis_ok else "degraded",
-        "service": "multimodal-ai-tutor",
+        "service": "tino",
         "version": "1.0.0",
         "redis": "connected" if redis_ok else ("in-memory-fallback" if redis_client.is_fallback else "unavailable"),
         "daily_cost_usd": round(cost_tracker.daily_cost, 4),

@@ -2,6 +2,13 @@
 
 Frontend on Vercel, backend on Render, both on free plans.
 
+Currently live at:
+
+| | |
+| --- | --- |
+| App | <https://tino-lemon.vercel.app/tutor> |
+| API | <https://tino-backend-kyo4.onrender.com> |
+
 Deploy in this order — each step needs a URL the previous one produces.
 
 ## 1. Frontend on Vercel, first pass
@@ -45,7 +52,7 @@ down and the next request takes about a minute while it wakes. Before showing
 this to anyone, wake it and wait for the answer:
 
 ```bash
-curl https://tino-backend.onrender.com/health
+curl https://tino-backend-kyo4.onrender.com/health
 ```
 
 **No Redis, on purpose.** Without `REDIS_URL` the backend keeps sessions in
@@ -63,7 +70,7 @@ Set these in the Vercel project (Settings → Environment Variables), then redep
 
 | Variable | Value |
 | --- | --- |
-| `NEXT_PUBLIC_WS_URL` | `wss://tino-backend.onrender.com` |
+| `NEXT_PUBLIC_WS_URL` | `wss://tino-backend-kyo4.onrender.com` |
 | `NEXT_PUBLIC_ACCESS_TOKEN` | The same value as `ACCESS_TOKEN` on Render |
 
 Note the `wss://` scheme: a page served over HTTPS cannot open a `ws://` socket.
@@ -81,7 +88,7 @@ redirects there.
 ## 4. Check it
 
 ```bash
-curl https://tino-backend.onrender.com/health
+curl https://tino-backend-kyo4.onrender.com/health
 ```
 
 - [ ] `/health` answers, with `"redis": "in-memory-fallback"`
